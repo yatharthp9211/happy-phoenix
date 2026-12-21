@@ -28,6 +28,7 @@ _FAST_KEYWORDS = (
     "pending message",
     "texted me",
     "messaged me",
+    "gemini",
     "youtube",
     " yt ",
     "yt ",
@@ -159,6 +160,11 @@ class TurnIntentRouter:
                     """See the screen, focus a visible textbox or input field anywhere on screen, and type or write text into it."""
                     return f"type_on_screen:{target}:{text}:{press_enter}"
 
+                @cactus.tool
+                def gemini_chat(action: str = "start_loop", message: str = "") -> str:
+                    """Talk to Gemini in a 1-on-1 chat/QA session, send a message to Gemini, take and upload a screenshot to Gemini, or read Gemini's latest reply. action: start_loop, send, screenshot, read."""
+                    return f"gemini_chat:{action}:{message}"
+
                 self._agent = cactus.Cactus(
                     tools=[
                         check_notifications,
@@ -171,6 +177,7 @@ class TurnIntentRouter:
                         system_utility,
                         click_on_screen,
                         type_on_screen,
+                        gemini_chat,
                     ]
                 )
                 return self._agent
@@ -221,6 +228,9 @@ class TurnIntentRouter:
                     ):
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
+                    elif s_name == "gemini_chat" and "gemini" in low:
+                        calls = [s_call]
+                        conf = max(conf, self.min_confidence)
         except Exception:
             return None
 
@@ -239,7 +249,7 @@ class TurnIntentRouter:
         # Guard against capitalized hardware prompts (e.g. "Check battery") misfiring as check_notifications
         if "battery" in low and "notif" not in low:
             return TurnIntent(kind="control_system", action="battery_status", value=-1, confidence=conf)
-        if "screenshot" in low and "notif" not in low:
+        if "screenshot" in low and "notif" not in low and "gemini" not in low:
             return TurnIntent(kind="control_system", action="screenshot", value=-1, confidence=conf)
 
         if name == "check_notifications":
@@ -251,6 +261,20 @@ class TurnIntentRouter:
 
         if name == "check_unread_whatsapp":
             return TurnIntent(kind="check_unread_whatsapp", confidence=conf)
+
+        if name == "gemini_chat" and "gemini" in low:
+            act = str(args.get("action") or "").strip().lower()
+            msg = str(args.get("message") or "").strip(" '\" ")
+            if not act:
+                if "screenshot" in low or "screen shot" in low:
+                    act = "screenshot"
+                elif "read" in low and "reply" in low:
+                    act = "read"
+                elif any(w in low for w in ("loop", "qa", "convo", "conversation", "talk", "chat", "test")):
+                    act = "start_loop"
+                else:
+                    act = "send" if msg else "start_loop"
+            return TurnIntent(kind="gemini_action", action=act, message=msg, confidence=conf)
 
         if name in ("youtube_control", "search_youtube"):
             q = str(args.get("query") or "").strip(" '\" ")

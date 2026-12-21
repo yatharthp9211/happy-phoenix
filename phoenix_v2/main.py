@@ -39,6 +39,7 @@ from phoenix_v2.daemon.windows_sense import (
 )
 from phoenix_v2.hands.batch_executor import BatchExecutor
 from phoenix_v2.hands.browser_driver import BrowserDriver
+from phoenix_v2.hands.gemini_driver import GeminiDriver
 from phoenix_v2.hands.mirage_driver import MirageDriver
 from phoenix_v2.hands.uia_driver import UIADriver
 from phoenix_v2.hands.whatsapp_driver import WhatsAppDriver
@@ -65,6 +66,7 @@ class PhoenixOrchestrator:
         self.mirage = MirageDriver(dry_run=dry_run)
         self.browser = BrowserDriver(DATA_DIR / "chrome_profile")
         self.youtube = YouTubeDriver(browser=self.browser, uia=self.uia, dry_run=dry_run)
+        self.gemini = GeminiDriver(browser=self.browser, uia=self.uia, dry_run=dry_run)
         self.notifs = NotificationListenerDaemon(self.bus, self.db)
         self.executor = BatchExecutor(
             cfg=self.cfg,
@@ -358,7 +360,7 @@ class PhoenixOrchestrator:
             return (True, "Nothing is currently playing via Windows media controls.")
         return (False, f"Unsupported system control action: {act}")
 
-    def handle_user_turn(self, text: str, session_id: Optional[str] = None) -> str:
+    def handle_user_turn(self, text: str, session_id: Optional[str] = None, _from_gemini_qa: bool = False) -> str:
         app_key = self.db.session_app_key(session_id) if session_id else "island_chat"
         if session_id:
             self.db.touch_session(session_id, auto_title_from=text)
@@ -481,6 +483,20 @@ class PhoenixOrchestrator:
                 reply = self.youtube.execute_action(act, query=intent.query, value=intent.message)
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
                 self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "YOUTUBE_DRIVER", "session_id": session_id, "conf": intent.confidence})
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
+                return reply
+
+            if intent.kind == "gemini_action" and not _from_gemini_qa:
+                act = intent.action or "start_loop"
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "working", "label": f"Gemini ({act})...", "color": "orange"})
+                reply = self.gemini.execute_action(
+                    act,
+                    message=intent.message,
+                    orchestrator=self,
+                    stop_check=lambda: bool(getattr(self.executor, "_abort_event", None) and self.executor._abort_event.is_set()),
+                )
+                self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
+                self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "GEMINI_DRIVER", "session_id": session_id, "conf": intent.confidence})
                 self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
                 return reply
 
@@ -1018,6 +1034,8 @@ def main() -> None:
     parser.add_argument("--headless", action="store_true", help="Run interactive CLI without PyQt6")
     parser.add_argument("--ui", action="store_true", help="Launch PyQt6 Dynamic Island v2 overlay")
     parser.add_argument("--ui-demo", action="store_true", help="Preview Dynamic Island v2 UI with 0 models (safe on battery)")
+    parser.add_argument("--gemini-loop", action="store_true", help="Start a 1-on-1 QA loop with the open Gemini window")
+    parser.add_argument("--gemini-turns", type=int, default=8, help="Max turns for --gemini-loop (default: 8)")
     parser.add_argument("--add-friend", type=str, help="Whitelist a TIER_1_FRIEND contact")
     parser.add_argument("--app", type=str, default="whatsapp", help="Messaging app for --add-friend")
     parser.add_argument("--style", type=str, default="casual, friendly, concise", help="Texting style notes")
@@ -1065,7 +1083,9 @@ def main() -> None:
     orch.notifs.start()
     orch.watchdog.start()
 
-    if args.ui:
+    if args.gemini_loop:
+        print(orch.gemini.run_qa_loop(orch, max_turns=args.gemini_turns))
+    elif args.ui:
         from phoenix_v2.ui.island_bridge import launch_island_ui
         launch_island_ui(orch.bus, orch.db, cfg=orch.cfg)
     else:
