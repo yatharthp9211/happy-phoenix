@@ -1,30 +1,41 @@
+# Python & Virtual Environments
 __pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+phoenix_v2/.venv/
+venv/
+
+# Local Models & Caches (multi-GB)
+phoenix_v2/models/
+*.gguf
+*.bin
+*.onnx
+*.safetensors
+*.pt
+*.pth
+
+# Personal Data, DBs, Browser Profiles & Logs (NEVER commit)
+phoenix_v2/data/
+phoenix_v2/logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 *.log
-*.npy
+.env
+.env.local
+
+# Local Scratch / Legacy / IDE Folders
+_legacy_v1/
+.claude/
+.freebuff/
+copilot_tests/
+.vscode/
+.idea/
 memory.json
 rag_index.json
 transcripts/
-
-# Web App Files & Assets
-src/
-index.html
-
-# Web Build Outputs & Cache
-dist/
-build/
-.vite/
-*.tsbuildinfo
-tsconfig.tsbuildinfo
-
-# Web Dependencies & Package Managers
-node_modules/
-package.json
-package-lock.json
-bun.lock
-yarn.lock
-pnpm-lock.yaml
-
-# Web Configs & Tooling
-vite.config.ts
-tsconfig.json
-metadata.json
+*.npy

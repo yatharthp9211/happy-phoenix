@@ -1,0 +1,160 @@
+"""Friend-Persona & Checkpoint-Batch Planner for the 8B/9B GPU Brain.
+
+Keeps system prompts lean (<900 tokens) so 8B/9B quantized models never suffer
+instruction decay. Outputs numbered plain-text steps stopping at OBSERVE
+checkpoints so Needle 3 + deterministic Python handle all tool calls.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from phoenix_v2.config import PhoenixConfig
+
+
+CHECKPOINT_TOKENS = {"OBSERVE", "READ_CHAT", "READ_SCREEN", "READ_NOTIFICATIONS", "DONE"}
+
+
+@dataclass
+class CheckpointPlan:
+    steps: list[str]
+    checkpoint: Optional[str] = None
+    reply_text: Optional[str] = None
+
+
+def build_chat_system_prompt(
+    cfg: PhoenixConfig,
+    memories: list[dict[str, Any]],
+    rolling_summary: str = "",
+) -> str:
+    mem_lines = "\n".join(f"- {m['summary']}" for m in memories[-15:]) if memories else "- No saved memories yet."
+    summary_block = (
+        f"\nEarlier conversation summary (compacted):\n{rolling_summary.strip()}"
+        if (rolling_summary or "").strip()
+        else ""
+    )
+    return (
+        f"You are {cfg.assistant_name}, {cfg.user_name}'s close friend and personal AI running locally on their Windows 11 laptop.\n"
+        "Be warm, sharp, concise, and natural—never corporate or preachy. Match their energy.\n"
+        "Your real local capabilities (NEVER deny these):\n"
+        "- Open and operate 197+ installed Windows apps (WhatsApp, Spotify, YouTube, Chrome, Gemini, Notepad, Settings, File Explorer, Blender, etc.).\n"
+        "- Listen to live Windows 11 notifications (WhatsApp, Discord, Telegram, Instagram, Snapchat, Email) via your live Toast + WPN DB watcher.\n"
+        "- Open WhatsApp chats, read recent messages, type a drafted reply, and ask for Approve / Deny / Always Approve in the Dynamic Island.\n"
+        "- Remember multi-turn chat history (with automatic compaction) and save persistent memories in the Memory tab.\n"
+        "In conversation mode, answer directly in plain words and remember earlier turns in the conversation.\n"
+        "Never emit action lists unless asked to operate the PC.\n"
+        f"Persistent memories about {cfg.user_name}:\n{mem_lines}{summary_block}"
+    )
+
+
+def build_compaction_prompt(
+    previous_summary: str,
+    turns: list[dict[str, Any]],
+    user_name: str,
+) -> tuple[str, str]:
+    """Build system & user prompts to compact older chat turns into a tight rolling summary."""
+    sys_prompt = (
+        "You compress older chat history into a compact, high-signal rolling summary (under 300 words).\n"
+        "Preserve: people mentioned, decisions, open topics, preferences, and recent tasks.\n"
+        "Output plain concise bullet points. If you spot any lasting personal fact or preference about "
+        f"{user_name} that should be remembered permanently, add a separate line at the end starting with `MEMORY: `.\n"
+        "No fluff, no markdown headers, no meta-commentary."
+    )
+    transcript = "\n".join(
+        f"{'User' if t.get('role') == 'user' else 'Phoenix'}: {str(t.get('content', '')).strip()[:400]}"
+        for t in turns
+    )
+    prev = f"Previous rolling summary:\n{previous_summary.strip()}\n\n" if (previous_summary or "").strip() else ""
+    user_prompt = f"{prev}Older turns to merge into the summary:\n{transcript}"
+    return (sys_prompt, user_prompt)
+
+
+def build_planner_system_prompt(cfg: PhoenixConfig) -> str:
+    return (
+        f"You are {cfg.assistant_name}, an autonomous Windows PC operator for {cfg.user_name}.\n"
+        "Output ONLY a numbered plain-text list of concrete PC steps (max 8 steps per batch).\n"
+        "Rules:\n"
+        "1. Use simple imperative lines: `open whatsapp`, `surf youtube.com`, `click Search`, `type \"hello\" and press enter`, `press ctrl+f`, `scroll down`.\n"
+        "2. NEVER use `ctrl+l` inside desktop apps like WhatsApp (use `ctrl+f` for in-app search; `ctrl+l` is only for browser address bars).\n"
+        "3. NEVER invent or type a contact name, filename, or message that the user did not explicitly mention. To check unread messages or chats, open the app and emit `READ_SCREEN` or `READ_NOTIFICATIONS`—never type guessed names.\n"
+        "4. STOP the batch with a checkpoint token whenever you need fresh information from the screen or an app before deciding the next step:\n"
+        "   - `READ_CHAT` (after opening a chat so you can read messages before replying)\n"
+        "   - `READ_SCREEN` (when you need to inspect UI elements)\n"
+        "   - `READ_NOTIFICATIONS` (to fetch live Windows notifications)\n"
+        "   - `DONE` (when the user's goal is completely satisfied)\n"
+        "5. Never guess unseen message contents or unseen buttons—emit a checkpoint instead.\n"
+        "6. No JSON, no markdown code blocks, no explanations."
+    )
+
+
+def build_reply_system_prompt(
+    cfg: PhoenixConfig,
+    contact: dict[str, Any] | None,
+    memories: list[dict[str, Any]],
+) -> str:
+    name = contact["name"] if contact else "this person"
+    style = (contact or {}).get("style_notes") or "casual, friendly, concise, natural texting style"
+    rel = (contact or {}).get("relationship_summary") or "contact"
+    mem_lines = "\n".join(f"- {m['summary']}" for m in memories[-4:]) if memories else ""
+    return (
+        f"You are replying on behalf of {cfg.user_name} to {name} ({rel}).\n"
+        f"Texting style to match: {style}.\n"
+        "Keep it natural, short (1-2 sentences), and human—no AI disclaimers, no formal sign-offs.\n"
+        "Do NOT start every reply with 'Hey <Name>!' or keep repeating the contact's name in an ongoing chat; just answer naturally.\n"
+        "Match the language of the incoming message (if they write in Hinglish/Hindi, reply in natural Hinglish; if English, keep it casual).\n"
+        "Never make financial, legal, or major time commitments; if unsure, say you'll confirm once back at the laptop.\n"
+        + (f"Relevant context:\n{mem_lines}" if mem_lines else "")
+    )
+
+
+_ACTION_PREFIX_RE = re.compile(
+    r"^(?:open+|launch|start|close|click|double\s+click|right\s+click|type|write|"
+    r"press|hotkey|scroll|srcoll|page\s+(?:up|down)|surf|browse|go\s+to|google|search|"
+    r"play|pause|resume|mute|unmute|volume|send|reply|delete|remove|copy|paste|save|"
+    r"wait|sleep|focus|select|drag|move|screenshot|new\s+tab|close\s+tab)\b",
+    re.I,
+)
+
+
+def parse_checkpoint_plan(raw_text: str, max_steps: int = 12) -> CheckpointPlan:
+    """Parse numbered/bulleted plain-text steps from an 8B/9B model into a CheckpointPlan."""
+    text = (raw_text or "").strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
+    # Also strip unclosed <think> blocks so partial reasoning never leaks as steps
+    text = re.sub(r"<think>.*$", "", text, flags=re.S | re.I).strip()
+
+    steps: list[str] = []
+    checkpoint: Optional[str] = None
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        has_list_prefix = bool(re.match(r"^(?:\d+[.)]|[-*•])\s+", line))
+        cleaned = re.sub(r"^(?:\d+[.)]|[-*•])\s*", "", line).strip()
+        cleaned = cleaned.strip("`").strip()
+        if not cleaned or not re.search(r"[A-Za-z0-9]", cleaned):
+            continue
+
+        upper = cleaned.upper().rstrip(":.")
+        if upper in CHECKPOINT_TOKENS:
+            checkpoint = upper
+            break
+
+        if any(upper.startswith(tok) for tok in CHECKPOINT_TOKENS):
+            tok = upper.split()[0]
+            checkpoint = tok
+            break
+
+        # Drop unprefixed non-imperative junk lines (e.g. "not a list", "Sure, here you go:")
+        if not has_list_prefix and not _ACTION_PREFIX_RE.match(cleaned):
+            continue
+
+        steps.append(cleaned)
+        if len(steps) >= max_steps:
+            checkpoint = "OBSERVE"
+            break
+
+    return CheckpointPlan(steps=steps, checkpoint=checkpoint)

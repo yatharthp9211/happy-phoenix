@@ -1,0 +1,488 @@
+"""Checkpoint Batch Executor: Plain-Text Plan -> Risk Gate -> SkillPacks -> Cactus Needle 3 -> Hands."""
+
+from __future__ import annotations
+
+import difflib
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+from urllib.parse import quote_plus
+
+from phoenix_v2.brain.planner import CheckpointPlan
+from phoenix_v2.brain.router_julia import JuliaRouter
+from phoenix_v2.config import PhoenixConfig, RiskTier, configure_cactus_env
+from phoenix_v2.daemon.event_bus import EventBus, EventType
+from phoenix_v2.hands.browser_driver import BrowserDriver
+from phoenix_v2.hands.skill_packs import SkillPackRegistry
+from phoenix_v2.hands.uia_driver import UIADriver
+from phoenix_v2.memory.db import PhoenixDB
+
+try:
+    import pyautogui  # type: ignore
+    pyautogui.FAILSAFE = False
+except ImportError:
+    pyautogui = None
+
+try:
+    import cactus  # type: ignore
+except ImportError:
+    cactus = None
+
+
+_BLOCKED_PATTERNS = [
+    re.compile(r"\bwin\s*\+\s*r\b", re.I),
+    re.compile(r"\bformat\s+[a-z]:", re.I),
+    re.compile(r"\breg\s+delete\b", re.I),
+    re.compile(r"\brm\s+-rf\b", re.I),
+    re.compile(r"\b(?:del|erase)\s+/[sqf]", re.I),
+    re.compile(r"\b(?:rmdir|rd)\s+/[sq]", re.I),
+    re.compile(r"\b(?:shutdown|restart-computer|bcdedit|diskpart|cipher\s+/w)\b", re.I),
+    re.compile(r"\b(?:icacls|takeown|net\s+user|schtasks\s+/create|wmic)\b", re.I),
+]
+
+_APPROVAL_PATTERNS = [
+    re.compile(r"\b(delete|remove|erase|uninstall)\s+(file|folder|dir|directory|app)\b", re.I),
+    re.compile(r"\b(pay|checkout|purchase|transfer|buy|upi|bank)\b", re.I),
+    re.compile(r"\b(powershell|pwsh|cmd(?:\.exe)?|taskkill|regedit)\b", re.I),
+    re.compile(r"\b(curl|wget|invoke-webrequest|iwr|invoke-expression|iex|certutil|bitsadmin)\b", re.I),
+    re.compile(r"\b(pip\s+install|winget|choco|npm\s+install\s+-g)\b", re.I),
+    re.compile(r"\b(send\s+email|password|otp|api[_ -]?key|secret|token)\b", re.I),
+]
+
+_SHELL_PAYLOAD_MARKERS = (
+    "powershell",
+    "pwsh",
+    "cmd.exe",
+    "invoke-expression",
+    "iex(",
+    "invoke-webrequest",
+    "certutil",
+    "bitsadmin",
+    "curl ",
+    "wget ",
+    "rm -rf",
+    "reg delete",
+    "format c:",
+)
+
+
+def _policy_check_step(step: str) -> Optional[tuple[RiskTier, str]]:
+    """Structured policy check for action payloads (e.g. quoted text typed into terminals/boxes)."""
+    s = (step or "").strip()
+    low = s.lower()
+    if low.startswith(("type ", "write ", "paste ")):
+        quoted = re.findall(r'["\']([^"\']{2,})["\']', s)
+        payload = " ".join(quoted).lower() if quoted else low
+        for marker in _SHELL_PAYLOAD_MARKERS:
+            if marker in payload:
+                return (
+                    RiskTier.APPROVAL,
+                    f"Typed payload contains sensitive command marker '{marker.strip()}': {s}",
+                )
+    return None
+
+
+def classify_action_risk(step: str) -> tuple[RiskTier, str]:
+    s = (step or "").strip()
+    for pat in _BLOCKED_PATTERNS:
+        if pat.search(s):
+            return (RiskTier.BLOCKED, f"Matched blocked safety rule: {pat.pattern}")
+    policy_hit = _policy_check_step(s)
+    if policy_hit is not None:
+        return policy_hit
+    for pat in _APPROVAL_PATTERNS:
+        if pat.search(s):
+            return (RiskTier.APPROVAL, f"Sensitive action requires user approval: {s}")
+    return (RiskTier.AUTO, "")
+
+
+@dataclass
+class BatchResult:
+    task_id: str
+    status: str  # DONE | WAITING_OBSERVE | WAITING_APPROVAL | STOPPED | FAILED
+    executed_steps: list[dict[str, Any]] = field(default_factory=list)
+    observation: str = ""
+    pending_approval_id: Optional[str] = None
+
+
+class BatchExecutor:
+    """Executes plain-text checkpoint batches safely and deterministically."""
+
+    def __init__(
+        self,
+        cfg: PhoenixConfig,
+        db: PhoenixDB,
+        bus: EventBus,
+        julia: JuliaRouter,
+        uia: UIADriver,
+        browser: BrowserDriver,
+        vision_fn: Optional[Callable[[str], str]] = None,
+        notif_read_fn: Optional[Callable[[], str]] = None,
+        mirage_read_fn: Optional[Callable[[], str]] = None,
+        skill_packs: Optional[SkillPackRegistry] = None,
+        youtube: Any = None,
+        dry_run: bool = False,
+    ) -> None:
+        self.cfg = cfg
+        self.db = db
+        self.bus = bus
+        self.julia = julia
+        self.uia = uia
+        self.browser = browser
+        self.youtube = youtube
+        self.vision_fn = vision_fn
+        self.notif_read_fn = notif_read_fn
+        self.mirage_read_fn = mirage_read_fn
+        self.skill_packs = skill_packs or SkillPackRegistry()
+        self.dry_run = dry_run
+        self._stop_event = threading.Event()
+        self._needle_lock = threading.Lock()
+        self._needle_router: Any = None
+        self._needle_init_failed = False
+        self._tool_handlers: dict[str, Callable[..., str]] = {}
+        self.bus.subscribe(EventType.STOP_REQUESTED, lambda _e: self._stop_event.set())
+
+    def _ensure_needle(self) -> Any:
+        """Lazy-initialize Cactus Needle 3 (cactus-compute) for zero-regex CPU tool routing."""
+        if self.dry_run or self._needle_init_failed or cactus is None:
+            return None
+        if self._needle_router is not None:
+            return self._needle_router
+        with self._needle_lock:
+            if self._needle_router is not None:
+                return self._needle_router
+            try:
+                configure_cactus_env()
+
+                @cactus.tool
+                def open_app(app_name: str) -> str:
+                    """Launch a Windows desktop application by name."""
+                    return self._do_launch_app_fuzzy(app_name)
+
+                @cactus.tool
+                def type_text(text: str, press_enter: bool = False) -> str:
+                    """Type text into the currently focused field and optionally press Enter."""
+                    return self._do_type(text, bool(press_enter))
+
+                @cactus.tool
+                def press_hotkey(keys: str) -> str:
+                    """Press a keyboard shortcut or key such as win+n, ctrl+c, alt+tab, or enter."""
+                    return self._do_hotkey(keys)
+
+                @cactus.tool
+                def click_ui(target_name: str) -> str:
+                    """Click a visible UI button, link, tab, or menu item on screen by its text label."""
+                    return self._do_click_named(target_name)
+
+                @cactus.tool
+                def surf_url(url: str) -> str:
+                    """Open a website URL in the web browser."""
+                    return self.browser.navigate(url)
+
+                @cactus.tool
+                def web_search(query: str) -> str:
+                    """Search Google for a query in the web browser."""
+                    return self.browser.navigate("https://www.google.com/search?q=" + quote_plus(query.strip()))
+
+                @cactus.tool
+                def scroll_page(direction: str = "down", amount: int = 3) -> str:
+                    """Scroll the active window up or down by amount notches."""
+                    sign = 1 if str(direction or "down").strip().lower() == "up" else -1
+                    try:
+                        raw = int(amount) if amount is not None else 3
+                    except (TypeError, ValueError):
+                        raw = 3
+                    delta = (raw if raw < 0 else sign * raw) if abs(raw) > 25 else sign * max(1, abs(raw)) * 120
+                    return self._do_scroll(max(-3000, min(3000, delta)))
+
+                self._tool_handlers = {
+                    "open_app": open_app,
+                    "type_text": type_text,
+                    "press_hotkey": press_hotkey,
+                    "click_ui": click_ui,
+                    "surf_url": surf_url,
+                    "web_search": web_search,
+                    "scroll_page": scroll_page,
+                }
+                self._needle_router = cactus.Cactus(
+                    tools=list(self._tool_handlers.values()),
+                )
+                return self._needle_router
+            except Exception:
+                self._needle_init_failed = True
+                return None
+
+    def reset_stop(self) -> None:
+        self._stop_event.clear()
+
+    def execute_batch(self, goal: str, plan: CheckpointPlan, task_id: Optional[str] = None) -> BatchResult:
+        tid = self.db.save_checkpoint(goal=goal, plan=plan.steps, current_step=0, status="RUNNING", task_id=task_id)
+        self.bus.emit(EventType.PLAN_CREATED, {"task_id": tid, "goal": goal, "steps": plan.steps, "checkpoint": plan.checkpoint})
+        executed: list[dict[str, Any]] = []
+        seen_launches: set[str] = set()
+
+        if self._stop_event.is_set():
+            self._stop_event.clear()
+            self.db.save_checkpoint(goal, plan.steps, 0, "STOPPED", "User stopped execution", task_id=tid)
+            return BatchResult(tid, "STOPPED", executed, "Stopped by user.")
+
+        for idx, step in enumerate(plan.steps):
+            if self._stop_event.is_set():
+                self._stop_event.clear()
+                self.db.save_checkpoint(goal, plan.steps, idx, "STOPPED", "User stopped execution", task_id=tid)
+                return BatchResult(tid, "STOPPED", executed, "Stopped by user.")
+
+            # Guard against runaway planner loops launching the same app repeatedly (e.g., 7x Event Viewer)
+            norm_step = " ".join(step.lower().split())
+            if norm_step.startswith(("open ", "launch ", "start ")):
+                if norm_step in seen_launches:
+                    out = f"Skipped duplicate launch: '{step}'"
+                    executed.append({"index": idx, "step": step, "ok": True, "output": out})
+                    continue
+                seen_launches.add(norm_step)
+
+            risk, reason = classify_action_risk(step)
+            if risk == RiskTier.BLOCKED:
+                self.db.log_audit("batch_executor", step, reason, RiskTier.BLOCKED.value)
+                self.db.save_checkpoint(goal, plan.steps, idx, "FAILED", reason, task_id=tid)
+                return BatchResult(tid, "FAILED", executed, f"BLOCKED: {reason}")
+
+            if risk == RiskTier.APPROVAL:
+                approval = self.db.create_approval(
+                    kind="risky_action",
+                    target="pc_executor",
+                    proposed_content=step,
+                    risk_reason=reason,
+                    context={"task_id": tid, "step_index": idx, "goal": goal},
+                )
+                self.bus.emit(EventType.APPROVAL_REQUIRED, approval)
+                self.db.log_audit("batch_executor", step, f"Queued approval {approval['id']}", RiskTier.APPROVAL.value)
+                self.db.save_checkpoint(goal, plan.steps, idx, "WAITING_APPROVAL", reason, task_id=tid)
+                return BatchResult(tid, "WAITING_APPROVAL", executed, reason, pending_approval_id=approval["id"])
+
+            self.bus.emit(EventType.STEP_UPDATE, {"task_id": tid, "index": idx, "step": step, "state": "running"})
+            ok, output = self._dispatch_single_step(step)
+            self.db.log_audit("batch_executor", step, output, RiskTier.AUTO.value)
+            executed.append({"index": idx, "step": step, "ok": ok, "output": output})
+            self.bus.emit(EventType.STEP_UPDATE, {"task_id": tid, "index": idx, "step": step, "state": "done" if ok else "failed", "output": output})
+            self.db.save_checkpoint(goal, plan.steps, idx + 1, "RUNNING", output, task_id=tid)
+
+            if not ok:
+                self.db.save_checkpoint(goal, plan.steps, idx, "WAITING_OBSERVE", output, retry_count=1, task_id=tid)
+                return BatchResult(tid, "WAITING_OBSERVE", executed, f"Step failed: {output}")
+
+        cp = plan.checkpoint or "DONE"
+        if cp == "DONE":
+            self.db.save_checkpoint(goal, plan.steps, len(plan.steps), "DONE", "Completed", task_id=tid)
+            return BatchResult(tid, "DONE", executed, "Completed.")
+
+        obs = self._collect_observation(cp)
+        self.db.save_checkpoint(goal, plan.steps, len(plan.steps), "WAITING_OBSERVE", obs, task_id=tid)
+        return BatchResult(tid, "WAITING_OBSERVE", executed, obs)
+
+    def _collect_observation(self, checkpoint: str) -> str:
+        if self.dry_run:
+            return f"[DRY_RUN observation for {checkpoint}]"
+        if checkpoint == "READ_NOTIFICATIONS" and self.notif_read_fn:
+            return self.notif_read_fn()
+        if checkpoint in ("READ_CHAT", "READ_SCREEN", "OBSERVE"):
+            text = self.uia.read_visible_text(max_chars=1800)
+            if text and text != "UIA_UNAVAILABLE":
+                return f"Active window ({self.uia.get_foreground_title()}):\n{text}"
+            if self.mirage_read_fn:
+                mirage_text = self.mirage_read_fn()
+                if mirage_text:
+                    return f"Active window ({self.uia.get_foreground_title()}) [Mirage OCR]:\n{mirage_text}"
+            return "No UIA text available; visual fallback may be required."
+        return f"Checkpoint {checkpoint} reached."
+
+    def _dispatch_via_needle(self, step: str) -> tuple[Optional[tuple[bool, str]], Optional[str]]:
+        """Primary zero-regex step parser using Cactus Needle 3 (CPU, ~220ms, 0 VRAM)."""
+        agent = self._ensure_needle()
+        if agent is None:
+            return (None, None)
+        try:
+            with self._needle_lock:
+                if hasattr(agent, "reset"):
+                    agent.reset()
+                res = agent.complete(step)
+            conf = float(res.get("confidence", 0.0) or 0.0)
+            calls = res.get("function_calls") or []
+            if not calls:
+                return (None, None)
+            if conf < self.cfg.needle_min_confidence:
+                return (None, f"Needle3 low confidence ({conf:.2f}) for step: {step}")
+            outputs: list[str] = []
+            for call in calls:
+                name = str(call.get("name") or "")
+                args = call.get("arguments") or {}
+                fn = self._tool_handlers.get(name)
+                if fn is None or not isinstance(args, dict):
+                    continue
+                outputs.append(str(fn(**args)))
+            if outputs:
+                return ((True, f"Needle3 (conf={conf:.2f}): " + " | ".join(outputs)), None)
+            if hasattr(agent, "run"):
+                out = agent.run(step)
+                return ((True, f"Needle3 (conf={conf:.2f}): {out}"), None)
+        except Exception:
+            return (None, None)
+        return (None, None)
+
+    def _dispatch_single_step(self, step: str) -> tuple[bool, str]:
+        s = step.strip()
+        # Tier 1: Deterministic Skill Pack Registry (0 VRAM, ~10 ms)
+        sp_res = self.skill_packs.dispatch(s, {"browser": self.browser, "youtube": self.youtube, "dry_run": self.dry_run})
+        if sp_res.handled:
+            return (sp_res.ok, sp_res.output)
+        if self.dry_run:
+            return (True, f"[DRY_RUN] Executed: {s}")
+
+        # Exact numeric scroll delta (e.g. 'scroll -300' / 'scroll 500') stays deterministic
+        m_num_scroll = re.match(r"^scroll\s+(-?\d+)$", s, re.I)
+        if m_num_scroll:
+            return (True, self._do_scroll(max(-3000, min(3000, int(m_num_scroll.group(1))))))
+
+        # Tier 2: Cactus Needle 3 zero-regex CPU tool calling (~220 ms, 0 VRAM)
+        needle_res, needle_note = self._dispatch_via_needle(s)
+        if needle_res is not None:
+            return needle_res
+
+        # Tier 3: Minimal emergency fallback (offline sandbox or empty Needle call)
+        m = re.search(r"type\s+[\"']([^\"']+)[\"']", s, re.I)
+        if m:
+            press_enter = bool(re.search(r"(?:press\s+(?:enter|return)|and\s+enter)\b", s, re.I))
+            return (True, self._do_type(m.group(1), press_enter))
+
+        m = re.match(r"^(?:google|search(?:\s+web)?)\s+(?:for\s+)?[\"']?(.+?)[\"']?$", s, re.I)
+        if m:
+            url = "https://www.google.com/search?q=" + quote_plus(m.group(1).strip())
+            return (True, self.browser.navigate(url))
+
+        m = re.match(r"^(?:surf|browse|go to|open)\s+((?:https?://)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,12}(?:/\S*)?)$", s, re.I)
+        if m:
+            return (True, self.browser.navigate(m.group(1)))
+
+        m = re.search(r"\(\s*press\s+([a-z0-9 +_-]+?)\s*\)$", s, re.I)
+        if m:
+            return (True, self._do_hotkey(m.group(1).strip()))
+
+        m = re.match(r"^(?:open+|launch|start)\s+(?:app\s+)?([a-z0-9 .+\-]{2,32})$", s, re.I)
+        if m:
+            return (True, self._do_launch_app_fuzzy(m.group(1).strip()))
+
+        m = re.match(r"^press\s+(.+)$", s, re.I)
+        if m:
+            return (True, self._do_hotkey(m.group(1).strip()))
+
+        scroll_amt = self._parse_scroll_step(s)
+        if scroll_amt is not None:
+            return (True, self._do_scroll(scroll_amt))
+
+        m = re.match(r"^click\s+(.+)$", s, re.I)
+        if m:
+            return (True, self._do_click_named(m.group(1).strip()))
+
+        if needle_note:
+            return (False, needle_note)
+        return (False, f"UNPARSED_STEP: {s}")
+
+    def _do_launch_app_fuzzy(self, raw_app: str) -> str:
+        known_apps = ("whatsapp", "chrome", "discord", "telegram", "instagram", "spotify", "notepad", "vscode", "explorer", "calculator", "settings")
+        match = difflib.get_close_matches(raw_app.strip().lower(), known_apps, n=1, cutoff=0.72)
+        return self._do_launch_app(match[0] if match else raw_app.strip())
+
+    def _do_launch_app(self, app_name: str) -> str:
+        if not pyautogui:
+            return f"PyAutoGUI unavailable; cannot launch {app_name}"
+        pyautogui.press("win")
+        time.sleep(0.35)
+        pyautogui.write(app_name, interval=0.02)
+        time.sleep(0.35)
+        pyautogui.press("enter")
+        return f"Launched '{app_name}' via Start Menu"
+
+    def _do_type(self, text: str, press_enter: bool) -> str:
+        if not pyautogui:
+            return f"PyAutoGUI unavailable; cannot type '{text}'"
+        pyautogui.write(text, interval=0.02)
+        if press_enter:
+            time.sleep(0.08)
+            pyautogui.press("enter")
+            return f"Typed '{text}' + Enter"
+        return f"Typed '{text}'"
+
+    def _do_hotkey(self, keys: str) -> str:
+        if not pyautogui:
+            return f"PyAutoGUI unavailable; cannot press '{keys}'"
+        norm = keys.lower().replace(" and ", "+").replace(" ", "+")
+        parts = [p.strip() for p in norm.split("+") if p.strip()]
+        if len(parts) > 1:
+            pyautogui.hotkey(*parts)
+        elif parts:
+            pyautogui.press(parts[0])
+        return f"Pressed {norm}"
+
+    @staticmethod
+    def _parse_scroll_step(step: str) -> Optional[int]:
+        """Parse numeric or natural-language scroll commands into bounded signed scroll units."""
+        low = (step or "").strip().lower()
+        if not low:
+            return None
+        # Exact numeric: "scroll -300" or "scroll 400"
+        m = re.match(r"^(?:scroll|srcoll|scrol|scoll)\s+(-?\d+)$", low)
+        if m:
+            return max(-3000, min(3000, int(m.group(1))))
+        # Page up / page down
+        if re.match(r"^page\s+down$", low):
+            return -600
+        if re.match(r"^page\s+up$", low):
+            return 600
+        # Natural language: "scroll down", "srcoll down a bit", "scroll up 3 clicks", "scroll to bottom"
+        m = re.match(r"^(?:scroll|srcoll|scrol|scoll)\s+(.+)$", low)
+        if not m:
+            return None
+        rest = m.group(1).strip()
+        if "bottom" in rest or "end" in rest:
+            return -2000
+        if "top" in rest or "start" in rest:
+            return 2000
+        direction = 0
+        if "down" in rest:
+            direction = -1
+        elif "up" in rest:
+            direction = 1
+        if direction == 0:
+            return None
+        num_m = re.search(r"(\d+)", rest)
+        if num_m:
+            raw_val = int(num_m.group(1))
+            if "click" in rest or "time" in rest or "notch" in rest or raw_val <= 20:
+                mag = raw_val * 120
+            else:
+                mag = raw_val
+        elif any(k in rest for k in ("bit", "little", "slightly")):
+            mag = 200
+        elif any(k in rest for k in ("lot", "far", "much")):
+            mag = 900
+        else:
+            mag = 400
+        return max(-3000, min(3000, direction * mag))
+
+    def _do_scroll(self, amount: int) -> str:
+        if not pyautogui:
+            return f"PyAutoGUI unavailable; cannot scroll {amount}"
+        pyautogui.scroll(amount)
+        return f"Scrolled {amount}"
+
+    def _do_click_named(self, target: str) -> str:
+        candidates = self.uia.snapshot_elements(max_elements=20)
+        if candidates:
+            idx, score = self.julia.select_ui_element(target, candidates)
+            if idx is not None and score >= 0.35:
+                return self.uia.click_candidate(candidates[idx])
+        if self.vision_fn:
+            return self.vision_fn(target)
+        return f"Element '{target}' not found in UIA tree and vision sidecar is unavailable."

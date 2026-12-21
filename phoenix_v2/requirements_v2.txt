@@ -1,0 +1,16 @@
+requests==2.34.2
+PyQt6==6.12.1
+PyAutoGUI==0.9.54
+pynput==1.8.2
+mss==10.2.0
+pillow==13.0.0
+uiautomation==2.0.29
+playwright==1.66.1
+cactus-compute==4.4.0
+cactus-needle==3.2.10
+huggingface_hub==2.8.0
+transformers==5.27.1
+tokenizers==0.23.3
+winrt-runtime==4.2.1
+winrt-Windows.UI.Notifications==4!10.0.28000.3231
+winrt-Windows.UI.Notifications.Management==4!10.0.28000.3231
