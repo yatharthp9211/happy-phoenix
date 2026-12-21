@@ -178,14 +178,20 @@ class TurnIntentRouter:
                 self._init_failed = True
                 return None
 
-    def classify(self, text: str) -> Optional[TurnIntent]:
-        """Classify messaging/notification turn intents without regex."""
+    def classify(self, text: str, youtube_active: bool = False) -> Optional[TurnIntent]:
+        """Classify messaging/notification/YouTube/system turn intents without regex."""
         raw = " ".join((text or "").split()).strip()
         if not raw:
             return None
         low = raw.lower()
         # 0.001ms keyword gate so normal chat/coding/app prompts pay zero Needle latency
-        if not any(k in low for k in _FAST_KEYWORDS):
+        _YT_CONTEXT_KEYWORDS = (
+            "search ", "play ", "find ", "watch ", "pause", "resume", "unpause",
+            "next", "previous", "prev", "speed", "like", "subscribe", "shorts", "history",
+        )
+        if not any(k in low for k in _FAST_KEYWORDS) and not (
+            youtube_active and any(k in low for k in _YT_CONTEXT_KEYWORDS)
+        ):
             return None
 
         agent = self._ensure_agent()
@@ -208,6 +214,11 @@ class TurnIntentRouter:
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
                     elif s_name in ("click_on_screen", "type_on_screen"):
+                        calls = [s_call]
+                        conf = max(conf, self.min_confidence)
+                    elif s_name in ("youtube_control", "search_youtube") and (
+                        youtube_active or "youtube" in low or " yt" in low or low.startswith("yt ")
+                    ):
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
         except Exception:
@@ -251,7 +262,7 @@ class TurnIntentRouter:
                 "fullscreen", "full screen", "rewind", "fast forward", "playback speed",
                 "watch later", "subscriptions",
             )
-            if has_yt or any(p in low for p in yt_only_phrases):
+            if has_yt or youtube_active or any(p in low for p in yt_only_phrases):
                 if not act:
                     if any(w in low for w in ("search", "find", "look up")):
                         act = "search"
@@ -289,6 +300,14 @@ class TurnIntentRouter:
                         act = "play" if q else "open"
                 if act == "play" and any(w in low for w in ("search ", "find ")) and "play " not in low:
                     act = "search"
+                if act in ("search", "play") and not q:
+                    for prefix in ("search for ", "search ", "find ", "play ", "watch "):
+                        if low.startswith(prefix):
+                            q = raw[len(prefix):].strip(" '\" ")
+                            for tail in (" on youtube", " on yt", " in youtube"):
+                                if q.lower().endswith(tail):
+                                    q = q[: -len(tail)].strip()
+                            break
                 return TurnIntent(kind="youtube_action", action=act, query=q, message=val_s, confidence=conf)
             if any(k in low for k in ("type ", "write ", "textbox", "text box", "search box", "input")):
                 return TurnIntent(kind="screen_type", query="search box", message=q, confidence=conf)

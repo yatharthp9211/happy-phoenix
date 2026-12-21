@@ -385,8 +385,12 @@ class PhoenixOrchestrator:
 
         route, conf = self.julia.route_turn(text, active_app=self.uia.get_foreground_title())
 
-        # Zero-regex Cactus Needle 3 intent router (notifications, unread WhatsApp, named WhatsApp contact)
-        intent = self.intent_router.classify(text)
+        # Zero-regex Cactus Needle 3 intent router (notifications, unread WhatsApp, named WhatsApp contact, YouTube)
+        yt_visible = self.youtube.is_youtube_visible()
+        try:
+            intent = self.intent_router.classify(text, youtube_active=yt_visible)
+        except TypeError:
+            intent = self.intent_router.classify(text)
         if intent is not None and intent.kind == "send_whatsapp_message" and intent.contact == "__LAST_CONTACT__":
             resolved_c = self._resolve_last_whatsapp_contact(prior_turns)
             if resolved_c:

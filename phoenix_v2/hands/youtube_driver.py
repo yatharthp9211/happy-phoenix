@@ -177,6 +177,12 @@ class YouTubeDriver:
         except Exception:
             return False
 
+    def is_youtube_visible(self) -> bool:
+        """Return True if YouTube is currently open in Playwright or any native browser/PWA window."""
+        if self.dry_run:
+            return False
+        return self._playwright_on_youtube() or bool(self._find_youtube_hwnd())
+
     def _use_playwright_for_control(self) -> bool:
         """Prefer Playwright if it already has an active YouTube page; otherwise try native browser first."""
         if self._playwright_on_youtube():
@@ -184,6 +190,80 @@ class YouTubeDriver:
         if self._find_youtube_hwnd():
             return False
         return self._playwright_available()
+
+    def _native_click_first_video_result(self) -> bool:
+        """Try clicking the first video result link inside the focused native YouTube window via UIA."""
+        if self.uia is None or not getattr(self.uia, "available", False):
+            return False
+        try:
+            import uiautomation as auto  # type: ignore
+
+            hwnd = self._find_youtube_hwnd()
+            if not hwnd:
+                return False
+            win = auto.ControlFromHandle(hwnd)
+            if not win:
+                return False
+            wrect = win.BoundingRectangle
+            min_x = wrect.left + int((wrect.right - wrect.left) * 0.18)
+            min_y = wrect.top + 150
+            queue = [win]
+            visited = 0
+            while queue and visited < 350:
+                ctrl = queue.pop(0)
+                visited += 1
+                try:
+                    ctype = ctrl.ControlTypeName
+                    name = (ctrl.Name or "").strip()
+                    if ctype == "HyperlinkControl" and len(name) >= 12:
+                        low = name.lower()
+                        if not any(skip in low for skip in ("sponsored", "ad ", "youtube home", "subscriptions", "watch later", "history", "shorts")):
+                            rect = ctrl.BoundingRectangle
+                            if rect and rect.right > rect.left and rect.bottom > rect.top:
+                                cx = (rect.left + rect.right) // 2
+                                cy = (rect.top + rect.bottom) // 2
+                                if cx >= min_x and cy >= min_y and cy < wrect.bottom - 40:
+                                    if pyautogui is not None:
+                                        pyautogui.click(cx, cy)
+                                        return True
+                    for child in ctrl.GetChildren():
+                        queue.append(child)
+                except Exception:
+                    continue
+        except Exception:
+            return False
+        return False
+
+    def _native_search_in_youtube(self, query: str, auto_play_first: bool = False) -> Optional[str]:
+        """Search directly inside an already-open native YouTube PWA/browser window using `/` (never Ctrl+F)."""
+        if pyautogui is None or not self._focus_youtube_window():
+            return None
+        try:
+            # Dismiss any stray Chromium Find-in-page bar or dropdown first
+            pyautogui.press("escape")
+            time.sleep(0.12)
+            # YouTube's official global shortcut `/` focuses the YouTube Search bar (never Ctrl+F)
+            pyautogui.press("/")
+            time.sleep(0.18)
+            pyautogui.hotkey("ctrl", "a")
+            time.sleep(0.06)
+            pyautogui.press("backspace")
+            time.sleep(0.06)
+            try:
+                from phoenix_v2.hands.whatsapp_driver import _input_unicode
+                _input_unicode(query)
+            except Exception:
+                pyautogui.write(query, interval=0.015)
+            time.sleep(0.12)
+            pyautogui.press("enter")
+            if auto_play_first:
+                time.sleep(1.8)
+                if self._native_click_first_video_result():
+                    return f"Playing top YouTube result for \"{query}\" in your YouTube window."
+                return f"Searched YouTube for \"{query}\" in your YouTube window."
+            return f"Searched YouTube for \"{query}\" in your YouTube window."
+        except Exception:
+            return None
 
     # --- Core Actions: Search, Play, URL, Sections ---
 
@@ -196,6 +276,11 @@ class YouTubeDriver:
         self.actions_log.append(f"search:{clean}")
         if self.dry_run:
             return f"[DRY_RUN] Opened YouTube search for '{clean}'"
+        # Prefer the user's already-open native YouTube PWA/browser window when Playwright isn't on YouTube
+        if not self._playwright_on_youtube() and self._find_youtube_hwnd():
+            native_res = self._native_search_in_youtube(clean, auto_play_first=False)
+            if native_res:
+                return native_res
         if self._playwright_available():
             def _do(page: Any) -> str:
                 page.goto(url, wait_until="domcontentloaded", timeout=20000)
@@ -229,6 +314,11 @@ class YouTubeDriver:
         self.actions_log.append(f"play:{clean}")
         if self.dry_run:
             return f"[DRY_RUN] Playing top YouTube result for '{clean}'"
+        # Prefer the user's already-open native YouTube PWA/browser window when Playwright isn't on YouTube
+        if not self._playwright_on_youtube() and self._find_youtube_hwnd():
+            native_res = self._native_search_in_youtube(clean, auto_play_first=True)
+            if native_res:
+                return native_res
         if self._playwright_available():
             def _do(page: Any) -> str:
                 page.goto(url, wait_until="domcontentloaded", timeout=20000)
@@ -560,7 +650,13 @@ class YouTubeDriver:
                 return "No skippable YouTube ad button is visible right now."
 
             return str(self.browser.run_on_page(_do, ensure_started=False))
-        return "Skip-ad click requires Phoenix's YouTube browser tab."
+        if self.uia is not None and self._focus_youtube_window():
+            for label in ("Skip", "Skip Ad", "Skip Ads"):
+                hit = self.uia.find_and_click_element(label)
+                if hit:
+                    return "Skipped the YouTube ad."
+            return "No skippable YouTube ad button is visible right now."
+        return "No active YouTube window found."
 
     def like_video(self) -> str:
         self.actions_log.append("like_video")
@@ -575,7 +671,12 @@ class YouTubeDriver:
                 return "Could not find the Like button on the current YouTube page."
 
             return str(self.browser.run_on_page(_do, ensure_started=False))
-        return "Like requires Phoenix's YouTube browser tab."
+        if self.uia is not None and self._focus_youtube_window():
+            hit = self.uia.find_and_click_element("like this video") or self.uia.find_and_click_element("Like")
+            if hit:
+                return "Liked the current YouTube video."
+            return "Could not find the Like button in the YouTube window."
+        return "No active YouTube window found."
 
     def subscribe_channel(self) -> str:
         self.actions_log.append("subscribe_channel")
@@ -590,7 +691,12 @@ class YouTubeDriver:
                 return "Could not find the Subscribe button on the current YouTube page."
 
             return str(self.browser.run_on_page(_do, ensure_started=False))
-        return "Subscribe requires Phoenix's YouTube browser tab."
+        if self.uia is not None and self._focus_youtube_window():
+            hit = self.uia.find_and_click_element("Subscribe")
+            if hit:
+                return "Toggled Subscribe on the current YouTube channel."
+            return "Could not find the Subscribe button in the YouTube window."
+        return "No active YouTube window found."
 
     def read_now_playing(self) -> str:
         """Return live metadata for the currently playing YouTube video."""

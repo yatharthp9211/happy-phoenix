@@ -205,6 +205,47 @@ class TestYouTubeDriver(unittest.TestCase):
         self.assertTrue(r2.handled)
         yt.search.assert_called_once_with("python")
 
+    def test_native_pwa_search_uses_slash_not_ctrl_f(self) -> None:
+        drv = YouTubeDriver(browser=None, dry_run=False)
+        fake_pg = mock.Mock()
+        with (
+            mock.patch.object(drv, "_find_youtube_hwnd", return_value=12345),
+            mock.patch.object(drv, "_focus_youtube_window", return_value=True),
+            mock.patch("phoenix_v2.hands.youtube_driver.pyautogui", fake_pg),
+            mock.patch("phoenix_v2.hands.whatsapp_driver._input_unicode") as mock_type,
+        ):
+            out = drv.search("lecture rotational motion JEE")
+        self.assertIn("your YouTube window", out)
+        pressed = [c.args[0] for c in fake_pg.press.call_args_list]
+        hotkeys = [c.args for c in fake_pg.hotkey.call_args_list]
+        self.assertIn("escape", pressed)
+        self.assertIn("/", pressed)
+        self.assertIn("enter", pressed)
+        self.assertNotIn(("ctrl", "f"), hotkeys)
+        mock_type.assert_called_once_with("lecture rotational motion JEE")
+
+    def test_intent_router_youtube_active_without_saying_youtube(self) -> None:
+        from phoenix_v2.brain.intent_router import TurnIntentRouter
+
+        router = TurnIntentRouter(dry_run=False)
+        fake_agent = mock.Mock()
+        fake_agent.complete.return_value = {
+            "function_calls": [
+                {
+                    "name": "youtube_control",
+                    "arguments": {"action": "search", "query": "lecture rotational motion JEE", "value": ""},
+                }
+            ],
+            "confidence": 0.92,
+        }
+        router._agent = fake_agent
+        intent = router.classify("search lecture rotational motion JEE", youtube_active=True)
+        self.assertIsNotNone(intent)
+        assert intent is not None
+        self.assertEqual(intent.kind, "youtube_action")
+        self.assertEqual(intent.action, "search")
+        self.assertEqual(intent.query, "lecture rotational motion JEE")
+
 
 if __name__ == "__main__":
     unittest.main()

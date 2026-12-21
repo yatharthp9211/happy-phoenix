@@ -77,7 +77,7 @@ def build_planner_system_prompt(cfg: PhoenixConfig) -> str:
         "Output ONLY a numbered plain-text list of concrete PC steps (max 8 steps per batch).\n"
         "Rules:\n"
         "1. Use simple imperative lines: `open whatsapp`, `surf youtube.com`, `click Search`, `type \"hello\" and press enter`, `press ctrl+f`, `scroll down`.\n"
-        "2. NEVER use `ctrl+l` inside desktop apps like WhatsApp (use `ctrl+f` for in-app search; `ctrl+l` is only for browser address bars).\n"
+        "2. NEVER use `ctrl+l` inside desktop apps like WhatsApp (use `ctrl+f` for WhatsApp in-app search; `ctrl+l` is only for browser address bars). NEVER use `ctrl+f` to search YouTube (`ctrl+f` opens browser Find-in-page)—for YouTube, emit a single step like `search <query> on youtube` or `play <query> on youtube` (or press `/` to focus YouTube's search bar).\n"
         "3. NEVER invent or type a contact name, filename, or message that the user did not explicitly mention. To check unread messages or chats, open the app and emit `READ_SCREEN` or `READ_NOTIFICATIONS`—never type guessed names.\n"
         "4. STOP the batch with a checkpoint token whenever you need fresh information from the screen or an app before deciding the next step:\n"
         "   - `READ_CHAT` (after opening a chat so you can read messages before replying)\n"
