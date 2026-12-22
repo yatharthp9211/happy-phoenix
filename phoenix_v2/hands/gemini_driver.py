@@ -143,6 +143,40 @@ class GeminiDriver:
         except Exception:
             return False
 
+    @staticmethod
+    def _is_gemini_app_window(title: str, class_name: str = "") -> bool:
+        """True only for real Gemini web/PWA windows—never File Explorer, terminals, IDEs, or search tabs."""
+        t = " ".join((title or "").strip().lower().split())
+        cls = (class_name or "").strip().lower()
+        if not t or "gemini" not in t:
+            return False
+        blocked_classes = (
+            "cabinetwclass",
+            "explorewclass",
+            "consolewindowclass",
+            "cascadia_hosting_window_class",
+            "virtualconsoleclass",
+        )
+        if cls in blocked_classes:
+            return False
+        blocked_terms = (
+            "gemini_live_bot",
+            "file explorer",
+            "powershell",
+            "command prompt",
+            "windows terminal",
+            "visual studio code",
+            "vscode",
+            "phoenix",
+            "google search",
+            " - search",
+            "bing",
+            "python projects",
+        )
+        if any(b in t for b in blocked_terms):
+            return False
+        return t == "gemini" or t.startswith(("gemini -", "gemini —", "google gemini")) or t.endswith(" - gemini")
+
     def _find_gemini_hwnd(self) -> int:
         if os.name != "nt":
             return 0
@@ -159,8 +193,9 @@ class GeminiDriver:
                     return True
                 buf = ctypes.create_unicode_buffer(length + 1)
                 user32.GetWindowTextW(hwnd, buf, length + 1)
-                title = buf.value.strip().lower()
-                if "gemini" in title and "phoenix" not in title:
+                cls_buf = ctypes.create_unicode_buffer(128)
+                user32.GetClassNameW(hwnd, cls_buf, 128)
+                if self._is_gemini_app_window(buf.value, cls_buf.value):
                     found_hwnd.value = hwnd
                     return False
                 return True

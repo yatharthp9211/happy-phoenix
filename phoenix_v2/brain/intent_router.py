@@ -6,6 +6,7 @@ unread WhatsApp checks, and named-contact WhatsApp drafting.
 
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -281,15 +282,23 @@ class TurnIntentRouter:
         if name == "gemini_chat" and "gemini" in low:
             act = str(args.get("action") or "").strip().lower()
             msg = str(args.get("message") or "").strip(" '\" ")
+            wants_loop = any(w in low for w in ("loop", "qa", "convo", "conversation", "talk to gemini", "chat with gemini", "test with gemini"))
+            wants_ask = any(w in low for w in ("search for", "ask ", "tell me", "what is", "explain"))
+            if act == "start_loop" and wants_ask and not wants_loop:
+                act = "send"
             if not act:
                 if "screenshot" in low or "screen shot" in low:
                     act = "screenshot"
                 elif "read" in low and "reply" in low:
                     act = "read"
-                elif any(w in low for w in ("loop", "qa", "convo", "conversation", "talk", "chat", "test")):
+                elif wants_loop:
                     act = "start_loop"
                 else:
-                    act = "send" if msg else "start_loop"
+                    act = "send" if (msg or wants_ask) else "start_loop"
+            if act == "send" and not msg:
+                m_q = re.search(r"(?:search\s+for|ask\s+(?:gemini\s+)?(?:about\s+)?)(.+?)(?:\s+and\s+tell\s+me.*)?$", raw, re.I)
+                if m_q:
+                    msg = m_q.group(1).strip(" '\" ")
             return TurnIntent(kind="gemini_action", action=act, message=msg, confidence=conf)
 
         if name in ("youtube_control", "search_youtube"):

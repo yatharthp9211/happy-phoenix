@@ -76,6 +76,27 @@ class TestGeminiDriver(unittest.TestCase):
         self.assertEqual(intent.action, "screenshot")
         self.assertEqual(intent.message, "current state")
 
+    def test_gemini_window_filter_and_oneshot_question(self) -> None:
+        self.assertFalse(GeminiDriver._is_gemini_app_window("gemini_live_bot - File Explorer", "CabinetWClass"))
+        self.assertFalse(GeminiDriver._is_gemini_app_window(r"C:\python projects\gemini_live_bot", "CASCADIA_HOSTING_WINDOW_CLASS"))
+        self.assertFalse(GeminiDriver._is_gemini_app_window("gemini_live_bot - Search", "Chrome_WidgetWin_1"))
+        self.assertTrue(GeminiDriver._is_gemini_app_window("Gemini", "Chrome_WidgetWin_1"))
+        self.assertTrue(GeminiDriver._is_gemini_app_window("Google Gemini - Google Chrome", "Chrome_WidgetWin_1"))
+
+        router = TurnIntentRouter(dry_run=False)
+        fake_agent = mock.Mock()
+        fake_agent.complete.return_value = {
+            "function_calls": [{"name": "gemini_chat", "arguments": {"action": "start_loop", "message": ""}}],
+            "confidence": 0.88,
+        }
+        router._agent = fake_agent
+        intent = router.classify("open gemini and search for what is quantum computing and tell me the output")
+        self.assertIsNotNone(intent)
+        assert intent is not None
+        self.assertEqual(intent.kind, "gemini_action")
+        self.assertEqual(intent.action, "send")
+        self.assertEqual(intent.message, "what is quantum computing")
+
 
 if __name__ == "__main__":
     unittest.main()

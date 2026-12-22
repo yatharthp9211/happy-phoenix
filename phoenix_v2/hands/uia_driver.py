@@ -60,15 +60,16 @@ class UIADriver:
                     bbox = None
                     if rect and rect.width() > 0 and rect.height() > 0:
                         bbox = [rect.left, rect.top, rect.right, rect.bottom]
-                    results.append(
-                        {
-                            "index": len(results),
-                            "role": ctype.replace("Control", "").lower(),
-                            "name": name[:80],
-                            "bbox": bbox,
-                            "_ctrl": ctrl,
-                        }
-                    )
+                    if bbox is not None:
+                        results.append(
+                            {
+                                "index": len(results),
+                                "role": ctype.replace("Control", "").lower(),
+                                "name": name[:80],
+                                "bbox": bbox,
+                                "_ctrl": ctrl,
+                            }
+                        )
                 for child in ctrl.GetChildren():
                     if len(results) >= max_elements:
                         break
