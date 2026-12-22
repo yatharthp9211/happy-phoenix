@@ -407,7 +407,13 @@ class AgentDesktopDriver:
                     "page navigation", "footer links", "search modes", "web results",
                     "videos", "related searches", "complementary results", "images",
                 }
+                def _is_offscreen(r: dict[str, Any]) -> bool:
+                    st = [str(x).lower() for x in (r.get("states") or [])]
+                    return any(k in st for k in ("offscreen", "invisible", "hidden"))
+
                 def _is_chrome_link(r: dict[str, Any]) -> bool:
+                    if _is_offscreen(r):
+                        return True
                     nm = " ".join(str(r.get("name", "")).lower().split()).strip()
                     if not nm or nm in chrome_nav or nm in heading_chrome:
                         return True
@@ -612,13 +618,19 @@ class AgentDesktopDriver:
             ordered_wins: list[dict[str, Any]] = []
             if top_pid or top_title:
                 top_low = top_title.lower()
-                for win in windows:
-                    w_title = str(win.get("title") or win.get("name") or "").lower()
-                    w_pid = win.get("pid") or win.get("process_id")
-                    if (top_low and (top_low in w_title or w_title in top_low) and w_title) or (
-                        top_pid and w_pid and int(w_pid) == top_pid
-                    ):
-                        ordered_wins.append(win)
+                # Title match FIRST so multi-window Chrome PIDs never mix Gemini/other tabs with the visible window
+                title_matches = [
+                    w for w in windows
+                    if top_low and (w_t := str(w.get("title") or w.get("name") or "").lower())
+                    and (top_low in w_t or w_t in top_low)
+                ]
+                if title_matches:
+                    ordered_wins.extend(title_matches)
+                elif top_pid:
+                    ordered_wins.extend(
+                        w for w in windows
+                        if (w_pid := (w.get("pid") or w.get("process_id"))) and int(w_pid) == top_pid
+                    )
             # For ordinal/on-screen requests, stay strictly on the visible top window behind Phoenix
             is_ordinal_or_screen = bool(
                 re.search(r"\b(1st|2nd|3rd|4th|5th|first|second|third|on\s+my\s+screen)\b", target_name or "", re.I)
