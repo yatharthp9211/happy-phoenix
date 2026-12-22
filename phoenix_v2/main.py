@@ -510,14 +510,19 @@ class PhoenixOrchestrator:
                 if self.dry_run:
                     reply = f"[DRY_RUN] Clicked '{target}' on screen."
                 else:
-                    is_ord_click = bool(
-                        re.search(
-                            r"\b(1st|2nd|3rd|4th|5th|first|second|third|fourth|fifth)\s+(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(link|result|video|button|tab|item|heading)\b",
+                    el_type = (intent.action or "").strip().lower()
+                    ordinal = int(intent.value) if int(intent.value or 0) > 0 else 0
+                    is_ord_click = (ordinal > 0) or bool(el_type)
+                    hit = (
+                        self.agent_desktop.find_and_click(
                             target,
-                            re.I,
+                            ordinal=ordinal,
+                            element_type=el_type,
+                            julia=self.julia,
                         )
+                        if self.agent_desktop.available
+                        else None
                     )
-                    hit = self.agent_desktop.find_and_click(target, julia=self.julia) if self.agent_desktop.available else None
                     if not hit and not is_ord_click:
                         hit = self.mirage.click_text(target) or self.uia.find_and_click_element(target)
                     reply = hit if hit else f"Could not find '{target}' on the current screen."

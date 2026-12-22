@@ -389,10 +389,35 @@ class AgentDesktopDriver:
     # --- High-Level Smart Helpers for Phoenix ---
 
     @staticmethod
+    def _extract_ordinal_and_role(target_name: str, ordinal: int = 0, element_type: str = "") -> tuple[int, str]:
+        """Resolve (1-based ordinal, UI role noun) from structured args or plain tokens (zero regex)."""
+        valid_nouns = ("link", "result", "video", "button", "tab", "item", "heading", "input", "box")
+        el = (element_type or "").strip().lower()
+        if ordinal > 0 and el in valid_nouns:
+            return (ordinal, el)
+        ordinal_map = {
+            "1st": 1, "first": 1, "2nd": 2, "second": 2, "3rd": 3, "third": 3,
+            "4th": 4, "fourth": 4, "5th": 5, "fifth": 5, "6th": 6, "sixth": 6,
+            "7th": 7, "seventh": 7, "8th": 8, "eighth": 8, "9th": 9, "ninth": 9,
+            "10th": 10, "tenth": 10,
+        }
+        words = [w.strip("'\".,!?:;()") for w in (target_name or "").lower().split()]
+        idx_found = ordinal if ordinal > 0 else 0
+        noun_found = el if el in valid_nouns else ""
+        for w in words:
+            if not idx_found and w in ordinal_map:
+                idx_found = ordinal_map[w]
+            elif not noun_found and w in valid_nouns:
+                noun_found = w
+        return (idx_found, noun_found) if (idx_found > 0 and noun_found) else (0, "")
+
+    @staticmethod
     def _pick_best_ref(
         target_name: str,
         refs: list[dict[str, Any]],
         *,
+        ordinal: int = 0,
+        element_type: str = "",
         editable_only: bool = False,
         julia: Any = None,
     ) -> Optional[dict[str, Any]]:
@@ -414,24 +439,12 @@ class AgentDesktopDriver:
                 pool = ed
 
         t_low = " ".join((target_name or "").lower().split()).strip()
-        if not t_low:
+        idx_1based, noun = AgentDesktopDriver._extract_ordinal_and_role(t_low, ordinal=ordinal, element_type=element_type)
+        if not t_low and not (idx_1based > 0 and noun):
             return pool[0] if editable_only and pool else None
 
-        # 0. Ordinal role-based selection ("2nd link", "first result", "3rd tab", "open the 2nd link on my screen")
-        ordinal_map = {
-            "1st": 1, "first": 1, "2nd": 2, "second": 2, "3rd": 3, "third": 3,
-            "4th": 4, "fourth": 4, "5th": 5, "fifth": 5, "6th": 6, "sixth": 6,
-            "7th": 7, "seventh": 7, "8th": 8, "eighth": 8, "9th": 9, "ninth": 9,
-            "10th": 10, "tenth": 10,
-        }
-        m_ord = re.search(
-            r"\b(1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+"
-            r"(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(link|result|video|button|tab|item|heading|input|box)\b",
-            t_low,
-        )
-        if m_ord:
-            idx_1based = ordinal_map[m_ord.group(1)]
-            noun = m_ord.group(2)
+        # 0. Structured / ordinal role-based selection (zero regex)
+        if idx_1based > 0 and noun:
             if noun in ("link", "result", "video"):
                 role_hits = [r for r in pool if "link" in r.get("role", "").lower()]
                 chrome_nav = {
@@ -621,6 +634,8 @@ class AgentDesktopDriver:
         self,
         target_name: str,
         *,
+        ordinal: int = 0,
+        element_type: str = "",
         app: Optional[str] = None,
         app_hint: Optional[str] = None,
         julia: Any = None,
@@ -634,6 +649,7 @@ class AgentDesktopDriver:
 
         chosen: Optional[dict[str, Any]] = None
         hint_low = (app_hint or "").strip().lower()
+        ord_idx, ord_noun = self._extract_ordinal_and_role(target_name, ordinal=ordinal, element_type=element_type)
 
         # If we just launched a specific app (e.g., Calculator), target its window first
         if hint_low and app is None:
@@ -646,7 +662,7 @@ class AgentDesktopDriver:
                     if hint_low in meta:
                         alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True)
                         if alt.get("ok") and self.last_refs:
-                            chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                            chosen = self._pick_best_ref(target_name, self.last_refs, ordinal=ord_idx, element_type=ord_noun, julia=julia)
                             if chosen is not None:
                                 break
                 if chosen is not None or attempt == 1:
@@ -660,7 +676,7 @@ class AgentDesktopDriver:
             snap_root = str((snap_data.get("tree") or {}).get("name", "")).lower() if isinstance(snap_data.get("tree"), dict) else ""
             is_self_phoenix = (app is None) and ("phoenix" in snap_app or "phoenix" in snap_root)
             if snap.get("ok") and self.last_refs and not is_self_phoenix:
-                chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                chosen = self._pick_best_ref(target_name, self.last_refs, ordinal=ord_idx, element_type=ord_noun, julia=julia)
 
         # If the focused window was Phoenix itself (or didn't contain target), prefer the exact
         # topmost visible non-Phoenix window in Windows Z-order so we never click hidden background apps.
@@ -684,9 +700,7 @@ class AgentDesktopDriver:
                         if (w_pid := (w.get("pid") or w.get("process_id"))) and int(w_pid) == top_pid
                     )
             # For ordinal/on-screen requests, stay strictly on the visible top window behind Phoenix
-            is_ordinal_or_screen = bool(
-                re.search(r"\b(1st|2nd|3rd|4th|5th|first|second|third|on\s+my\s+screen)\b", target_name or "", re.I)
-            )
+            is_ordinal_or_screen = (ord_idx > 0) or ("on my screen" in (target_name or "").lower())
             if not is_ordinal_or_screen:
                 seen_ids = {w.get("id") or w.get("window_id") for w in ordered_wins}
                 for win in windows[:5]:
@@ -701,12 +715,6 @@ class AgentDesktopDriver:
                 ]
                 ordered_wins = browser_wins[:1] if browser_wins else windows[:1]
 
-            m_ord_role = re.search(
-                r"\b(?:1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth)\s+"
-                r"(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(link|result|video|button|tab|heading)\b",
-                target_name or "",
-                re.I,
-            )
             for win in ordered_wins:
                 meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
                 wid = win.get("id") or win.get("window_id")
@@ -714,13 +722,12 @@ class AgentDesktopDriver:
                     continue
                 # For ordinal link/result/tab/button clicks, use `agent-desktop find` first so deep Chrome DOM
                 # links (nested 14-22 levels deep, beyond snapshot's default --max-depth 10) are found cleanly.
-                if m_ord_role:
-                    noun = m_ord_role.group(1).lower()
-                    find_role = "link" if noun in ("link", "result", "video") else noun
+                if ord_idx > 0 and ord_noun:
+                    find_role = "link" if ord_noun in ("link", "result", "video") else ord_noun
                     found_refs = self.find_elements(role=find_role, window_id=str(wid), visible_only=True, limit=35)
                     if found_refs:
                         self.last_refs = found_refs
-                        chosen = self._pick_best_ref(target_name, found_refs, julia=julia)
+                        chosen = self._pick_best_ref(target_name, found_refs, ordinal=ord_idx, element_type=ord_noun, julia=julia)
                         if chosen is not None:
                             break
                 alt = self.snapshot(
@@ -731,7 +738,7 @@ class AgentDesktopDriver:
                     timeout=6.0,
                 )
                 if alt.get("ok") and self.last_refs:
-                    chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                    chosen = self._pick_best_ref(target_name, self.last_refs, ordinal=ord_idx, element_type=ord_noun, julia=julia)
                     if chosen is not None:
                         break
             if not chosen:

@@ -152,9 +152,9 @@ class TurnIntentRouter:
                     return f"system_utility:{action}"
 
                 @cactus.tool
-                def click_on_screen(target: str) -> str:
-                    """Click or tap any visible button, link, tab, icon label, or text anywhere on the screen."""
-                    return f"click_on_screen:{target}"
+                def click_on_screen(target: str, element_type: str = "", ordinal: int = 0) -> str:
+                    """Click or tap any visible button, link, result, tab, icon label, or text on screen. Set element_type (link, result, tab, button, video, heading) and 1-based ordinal (1, 2, 3...) when the user asks for an Nth item like '2nd link' or '1st tab'."""
+                    return f"click_on_screen:{target}:{element_type}:{ordinal}"
 
                 @cactus.tool
                 def type_on_screen(target: str = "", text: str = "", press_enter: bool = False) -> str:
@@ -436,16 +436,18 @@ class TurnIntentRouter:
 
         if name == "click_on_screen":
             target = str(args.get("target") or "").strip(" '\" ")
-            m_ord_raw = re.search(
-                r"\b((?:1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+"
-                r"(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(?:link|result|video|button|tab|item|heading))\b",
-                raw,
-                re.I,
-            )
-            if m_ord_raw:
-                target = m_ord_raw.group(1)
-            if target and any(k in low for k in ("click", "tap", "press", "open", "screen", "screeen", "button", "link", "tab")):
-                return TurnIntent(kind="screen_click", query=target, confidence=conf)
+            el_type = str(args.get("element_type") or "").strip().lower()
+            try:
+                ordinal = int(args.get("ordinal") or 0)
+            except (TypeError, ValueError):
+                ordinal = 0
+            if not el_type and ordinal == 0 and len(target.split()) <= 1:
+                # Preserve full user phrase if Needle shortened target to a bare word like '2nd'
+                target = raw
+            if (target or (ordinal > 0 and el_type)) and any(
+                k in low for k in ("click", "tap", "press", "open", "screen", "screeen", "button", "link", "tab", "result")
+            ):
+                return TurnIntent(kind="screen_click", query=target or raw, action=el_type, value=ordinal, confidence=conf)
             return None
 
         if name == "type_on_screen":
