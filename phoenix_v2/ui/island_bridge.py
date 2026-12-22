@@ -160,6 +160,7 @@ def create_island_window(
 
         def __init__(self) -> None:
             super().__init__()
+            self.setWindowTitle("PHOENIX Dynamic Island")
             self.setWindowFlags(
                 Qt.WindowType.FramelessWindowHint
                 | Qt.WindowType.WindowStaysOnTopHint

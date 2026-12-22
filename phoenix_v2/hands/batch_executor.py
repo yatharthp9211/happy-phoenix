@@ -434,6 +434,22 @@ class BatchExecutor:
         if m:
             return (True, self._do_hotkey(m.group(1).strip()))
 
+        low_s = s.strip().lower()
+        if low_s in ("wait", "pause") or low_s.startswith(("wait ", "pause ", "sleep ")):
+            secs = 1.5
+            for tok in low_s.split():
+                cleaned = tok.rstrip("s.,!?")
+                try:
+                    val = float(cleaned)
+                    if val > 0:
+                        secs = min(5.0, val)
+                        break
+                except ValueError:
+                    continue
+            if not self.dry_run:
+                time.sleep(secs)
+            return (True, f"Waited {secs:.1f}s")
+
         if re.match(r"^(?:read|check|verify|inspect)\s+(?:the\s+)?(?:screen|window|result|display)\b", s, re.I):
             return (True, self._collect_observation("READ_SCREEN"))
 
@@ -502,20 +518,42 @@ class BatchExecutor:
         if self.dry_run:
             return
         try:
-            fg_title = (self.uia.get_foreground_title() or "").lower()
-            if "phoenix" not in fg_title:
-                return
             import ctypes
             import os as _os
 
             if _os.name != "nt":
                 return
             user32 = ctypes.windll.user32
+            fg_hwnd = user32.GetForegroundWindow()
+            my_pid = _os.getpid()
+            is_self = False
+            if fg_hwnd:
+                fg_pid = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(fg_pid))
+                if int(fg_pid.value) == my_pid:
+                    is_self = True
+            if not is_self:
+                fg_title = (self.uia.get_foreground_title() or "").lower()
+                if "phoenix" not in fg_title:
+                    return
             found = ctypes.c_void_p(0)
+            dwmapi = getattr(ctypes.windll, "dwmapi", None)
 
             @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
             def _cb(hwnd, _lp):
                 if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                    return True
+                ex_style = user32.GetWindowLongW(hwnd, -20)
+                if ex_style & (0x00000020 | 0x00000080 | 0x08000000):
+                    return True
+                if dwmapi is not None:
+                    cloaked = ctypes.c_int(0)
+                    if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                        if cloaked.value != 0:
+                            return True
+                pid = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if int(pid.value) == my_pid:
                     return True
                 ln = user32.GetWindowTextLengthW(hwnd)
                 if ln <= 0:
@@ -523,7 +561,10 @@ class BatchExecutor:
                 buf = ctypes.create_unicode_buffer(ln + 1)
                 user32.GetWindowTextW(hwnd, buf, ln + 1)
                 t = buf.value.strip().lower()
-                if not t or "phoenix" in t or t in ("program manager", "windows input experience"):
+                if not t or "phoenix" in t or t in ("program manager", "windows input experience", "microsoft text input application"):
+                    return True
+                rect = (ctypes.c_long * 4)()
+                if not user32.GetWindowRect(hwnd, rect) or (rect[2] - rect[0]) < 300 or (rect[3] - rect[1]) < 200:
                     return True
                 found.value = hwnd
                 return False
@@ -531,7 +572,7 @@ class BatchExecutor:
             user32.EnumWindows(_cb, 0)
             if found.value:
                 user32.SetForegroundWindow(found.value)
-                time.sleep(0.12)
+                time.sleep(0.14)
         except Exception:
             pass
 
@@ -670,17 +711,18 @@ class BatchExecutor:
                         cx = (rect[0] + rect[2]) // 2
                         cy = (rect[1] + rect[3]) // 2
                         if cx > 0 and cy > 0:
-                            pyautogui.moveTo(cx, cy)
+                            # Use Win32 SetCursorPos directly in GetWindowRect coordinate space (DPI-safe)
+                            user32.SetCursorPos(int(cx), int(cy))
                             time.sleep(0.08)
         except Exception:
             pass
         # Emit discrete 120-unit wheel notches so Chromium/Edge smooth-scroll handlers never drop the event
         sign = 1 if amount >= 0 else -1
         total = abs(int(amount))
-        notches = max(1, round(total / 120))
+        notches = max(1, round(total / 120)) if total >= 60 else max(1, total)
         for _ in range(notches):
             pyautogui.scroll(sign * 120)
-            time.sleep(0.025)
+            time.sleep(0.03)
         return f"Scrolled {sign * notches * 120}"
 
     def _do_click_named(self, target: str) -> str:
