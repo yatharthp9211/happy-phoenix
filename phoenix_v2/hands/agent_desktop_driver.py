@@ -648,17 +648,43 @@ class AgentDesktopDriver:
                     if chosen is not None:
                         break
             if not chosen:
-                sample_links = [r.get("name", "")[:35] for r in self.last_refs if "link" in r.get("role", "").lower() or "heading" in r.get("role", "").lower()][:6]
-                print(f"[AGENT_DESKTOP] miss target={target_name!r} top_z=({top_pid}, {top_title!r}) matched_wins={len(ordered_wins)} refs={len(self.last_refs)} sample={sample_links}")
+                sample_links = [
+                    f"{r.get('role','')}:{r.get('name','')[:35]}"
+                    for r in self.last_refs
+                    if "link" in r.get("role", "").lower() or "heading" in r.get("role", "").lower()
+                ][:8]
+                self._debug_log(
+                    f"MISS target={target_name!r} top_z=({top_pid}, {top_title!r}) "
+                    f"wins_total={len(windows)} matched_wins={len(ordered_wins)} "
+                    f"refs={len(self.last_refs)} sample={sample_links}"
+                )
 
         if not chosen:
             return None
         res = self.click_ref(chosen["ref_id"])
         if not res.get("ok"):
+            res = self.click_ref(chosen["ref_id"], headed=True)
+        if not res.get("ok"):
+            self._debug_log(
+                f"CLICK_FAIL target={target_name!r} ref={chosen.get('ref_id')} "
+                f"name={chosen.get('name','')[:40]!r} err={res.get('error')}"
+            )
             return None
         delivery = self._delivery_status(res)
         label = chosen.get("name") or chosen["ref_id"]
         return f"Clicked '{label}' via agent-desktop ({chosen['ref_id']}, {delivery})."
+
+    def _debug_log(self, msg: str) -> None:
+        if self.dry_run:
+            return
+        try:
+            log_dir = Path(__file__).resolve().parents[1] / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%H:%M:%S")
+            with (log_dir / "agent_desktop_debug.log").open("a", encoding="utf-8") as f:
+                f.write(f"[{ts}] {msg}\n")
+        except Exception:
+            pass
 
     def find_and_type(
         self,
