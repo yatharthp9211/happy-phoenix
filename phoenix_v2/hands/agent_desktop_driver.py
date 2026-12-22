@@ -373,13 +373,27 @@ class AgentDesktopDriver:
                     "short videos", "forums", "web", "books", "flights", "finance",
                     "maps", "about", "privacy", "terms", "help", "send feedback",
                     "search settings", "dark theme", "change to english",
+                    "show more", "read more", "learn more",
                 }
-                content_hits = [
-                    r for r in role_hits
-                    if len(r.get("name", "").strip()) >= 12
-                    and r.get("name", "").strip().lower() not in chrome_nav
-                ]
-                ordered = content_hits if len(content_hits) >= idx_1based else role_hits
+                chrome_substrings = (
+                    "accessibility",
+                    "skip to ",
+                    "send feedback",
+                    "search settings",
+                    "sign in",
+                    "dark theme",
+                    "privacy policy",
+                    "terms of service",
+                )
+                def _is_chrome_link(r: dict[str, Any]) -> bool:
+                    nm = " ".join(str(r.get("name", "")).lower().split()).strip()
+                    if not nm or nm in chrome_nav:
+                        return True
+                    return any(sub in nm for sub in chrome_substrings)
+
+                non_chrome_hits = [r for r in role_hits if not _is_chrome_link(r)]
+                content_hits = [r for r in non_chrome_hits if len(r.get("name", "").strip()) >= 12]
+                ordered = content_hits if len(content_hits) >= idx_1based else non_chrome_hits
             elif noun == "button":
                 ordered = [r for r in pool if "button" in r.get("role", "").lower()]
             elif noun == "tab":

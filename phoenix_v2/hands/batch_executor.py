@@ -671,10 +671,17 @@ class BatchExecutor:
                         cy = (rect[1] + rect[3]) // 2
                         if cx > 0 and cy > 0:
                             pyautogui.moveTo(cx, cy)
+                            time.sleep(0.08)
         except Exception:
             pass
-        pyautogui.scroll(amount)
-        return f"Scrolled {amount}"
+        # Emit discrete 120-unit wheel notches so Chromium/Edge smooth-scroll handlers never drop the event
+        sign = 1 if amount >= 0 else -1
+        total = abs(int(amount))
+        notches = max(1, round(total / 120))
+        for _ in range(notches):
+            pyautogui.scroll(sign * 120)
+            time.sleep(0.025)
+        return f"Scrolled {sign * notches * 120}"
 
     def _do_click_named(self, target: str) -> str:
         if self.agent_desktop and getattr(self.agent_desktop, "available", False):
