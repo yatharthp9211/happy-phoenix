@@ -77,15 +77,15 @@ def build_planner_system_prompt(cfg: PhoenixConfig) -> str:
         "Output ONLY a numbered plain-text list of concrete PC steps (max 8 steps per batch).\n"
         "Rules:\n"
         "1. Use simple imperative lines: `open whatsapp`, `surf youtube.com`, `click Search`, `type \"hello\" and press enter`, `press ctrl+f`, `scroll down`.\n"
-        "2. NEVER use `ctrl+l` inside desktop apps like WhatsApp (use `ctrl+f` for WhatsApp in-app search; `ctrl+l` is only for browser address bars). NEVER use `ctrl+f` to search YouTube (`ctrl+f` opens browser Find-in-page)—for YouTube, emit a single step like `search <query> on youtube` or `play <query> on youtube` (or press `/` to focus YouTube's search bar).\n"
-        "3. NEVER invent or type a contact name, filename, or message that the user did not explicitly mention. To check unread messages or chats, open the app and emit `READ_SCREEN` or `READ_NOTIFICATIONS`—never type guessed names.\n"
+        "2. NEVER use `ctrl+l` inside desktop apps like WhatsApp (use `ctrl+f` for WhatsApp in-app search; `ctrl+l` is only for browser address bars). NEVER use `ctrl+f` to search YouTube—for YouTube, emit ONE single step with the user's EXACT topic, e.g. `play rotational motion one shot JEE on youtube` or `search <exact query> on youtube` (never write vague queries like `play the first suggested video`).\n"
+        "3. NEVER invent or type a contact name, filename, or message that the user did not explicitly mention. NEVER add unrequested extra steps like `press ctrl+s` (Save As) or `press ctrl+n` unless the user explicitly asked to save or open a new file. To check unread messages or chats, open the app and emit `READ_SCREEN` or `READ_NOTIFICATIONS`—never type guessed names.\n"
         "4. STOP the batch with a checkpoint token whenever you need fresh information from the screen or an app before deciding the next step:\n"
         "   - `READ_CHAT` (after opening a chat so you can read messages before replying)\n"
         "   - `READ_SCREEN` (when you need to inspect UI elements)\n"
         "   - `READ_NOTIFICATIONS` (to fetch live Windows notifications)\n"
         "   - `DONE` (when the user's goal is completely satisfied)\n"
         "5. Never guess unseen message contents or unseen buttons—emit a checkpoint instead.\n"
-        "6. For Calculator / arithmetic, type the whole expression in ONE step (e.g., `type \"7*19\" and press enter`)—never press Enter after each individual digit or operator, and never add descriptive tails to `press` steps (use `press enter`, not `press enter to calculate`).\n"
+        "6. For opening apps use the clean name (`open calculator`, not `open calculator app`). For Calculator / arithmetic, type the whole expression in ONE step (e.g., `type \"7*19\" and press enter`)—never press Enter after each individual digit or operator, and never add descriptive tails to `press` steps (use `press enter`, not `press enter to calculate`).\n"
         "7. No JSON, no markdown code blocks, no explanations."
     )
 
