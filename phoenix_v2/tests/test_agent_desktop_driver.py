@@ -102,6 +102,27 @@ class TestAgentDesktopDriver(unittest.TestCase):
         self.assertIn("@s8f3k2p9:e2", out)
         self.assertEqual(mock_run.call_args_list[1].kwargs.get("input"), "rotational motion")
 
+    def test_batch_executor_click_named_handles_str_and_none(self) -> None:
+        from phoenix_v2.hands.batch_executor import BatchExecutor
+
+        ex = BatchExecutor.__new__(BatchExecutor)
+        ex.julia = mock.MagicMock()
+        ex.uia = mock.MagicMock()
+        ex.uia.snapshot_elements.return_value = []
+        ex.vision_fn = lambda target: f"vision:{target}"
+
+        hit_drv = mock.MagicMock()
+        hit_drv.available = True
+        hit_drv.find_and_click.return_value = "Clicked 'Seven' via agent-desktop (@s1:e1, delivered_verified)."
+        ex.agent_desktop = hit_drv
+        self.assertIn("Clicked 'Seven'", ex._do_click_named("seven"))
+
+        miss_drv = mock.MagicMock()
+        miss_drv.available = True
+        miss_drv.find_and_click.return_value = None
+        ex.agent_desktop = miss_drv
+        self.assertEqual(ex._do_click_named("seven"), "vision:seven")
+
 
 if __name__ == "__main__":
     unittest.main()

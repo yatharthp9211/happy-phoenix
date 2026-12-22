@@ -382,10 +382,24 @@ class AgentDesktopDriver:
         if not self.available:
             return None
 
+        chosen: Optional[dict[str, Any]] = None
         snap = self.snapshot(app=app, interactive_only=True, compact=True)
-        if not snap.get("ok") or not self.last_refs:
-            return None
-        chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+        if snap.get("ok") and self.last_refs:
+            chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+
+        # If the focused window was Phoenix itself or didn't contain target, scan top non-Phoenix windows
+        if chosen is None and app is None:
+            for win in self.list_windows()[:4]:
+                title = str(win.get("title") or win.get("name") or "")
+                wid = win.get("id") or win.get("window_id")
+                if not wid or "phoenix" in title.lower():
+                    continue
+                alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True)
+                if alt.get("ok") and self.last_refs:
+                    chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                    if chosen is not None:
+                        break
+
         if not chosen:
             return None
         res = self.click_ref(chosen["ref_id"])

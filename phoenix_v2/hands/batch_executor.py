@@ -495,9 +495,13 @@ class BatchExecutor:
 
     def _do_click_named(self, target: str) -> str:
         if self.agent_desktop and getattr(self.agent_desktop, "available", False):
-            ok, msg = self.agent_desktop.find_and_click(target, julia=self.julia)
-            if ok:
-                return msg
+            res = self.agent_desktop.find_and_click(target, julia=self.julia)
+            if isinstance(res, tuple):
+                ok, msg = res
+                if ok and msg:
+                    return str(msg)
+            elif res:
+                return str(res)
         candidates = self.uia.snapshot_elements(max_elements=20)
         if candidates:
             idx, score = self.julia.select_ui_element(target, candidates)
