@@ -37,6 +37,7 @@ from phoenix_v2.daemon.windows_sense import (
     get_system_snapshot,
     should_defer_focus_steal,
 )
+from phoenix_v2.hands.agent_desktop_driver import AgentDesktopDriver
 from phoenix_v2.hands.batch_executor import BatchExecutor
 from phoenix_v2.hands.browser_driver import BrowserDriver
 from phoenix_v2.hands.gemini_driver import GeminiDriver
@@ -65,6 +66,7 @@ class PhoenixOrchestrator:
         self.uia = UIADriver()
         self.mirage = MirageDriver(dry_run=dry_run)
         self.browser = BrowserDriver(DATA_DIR / "chrome_profile")
+        self.agent_desktop = AgentDesktopDriver(dry_run=dry_run)
         self.youtube = YouTubeDriver(browser=self.browser, uia=self.uia, dry_run=dry_run)
         self.gemini = GeminiDriver(browser=self.browser, uia=self.uia, dry_run=dry_run)
         self.notifs = NotificationListenerDaemon(self.bus, self.db)
@@ -76,6 +78,7 @@ class PhoenixOrchestrator:
             uia=self.uia,
             browser=self.browser,
             youtube=self.youtube,
+            agent_desktop=self.agent_desktop,
             vision_fn=self._vision_click_fallback,
             notif_read_fn=self.notifs.read_recent_summary,
             mirage_read_fn=self.mirage.read_screen_text,
@@ -506,7 +509,11 @@ class PhoenixOrchestrator:
                 if self.dry_run:
                     reply = f"[DRY_RUN] Clicked '{target}' on screen."
                 else:
-                    hit = self.mirage.click_text(target) or self.uia.find_and_click_element(target)
+                    hit = (
+                        (self.agent_desktop.find_and_click(target, julia=self.julia) if self.agent_desktop.available else None)
+                        or self.mirage.click_text(target)
+                        or self.uia.find_and_click_element(target)
+                    )
                     reply = hit if hit else f"Could not find '{target}' on the current screen."
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
                 self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "SCREEN_ACTION", "session_id": session_id, "conf": intent.confidence})
@@ -1018,6 +1025,8 @@ class PhoenixOrchestrator:
             "skill_packs": self.executor.skill_packs.list_packs(),
             "installed_app_drivers": len(self.executor.skill_packs.local_apps_pack.drivers),
             "voice_backend": self.voice.backend,
+            "agent_desktop_available": self.agent_desktop.available,
+            "agent_desktop_path": self.agent_desktop.binary_path or "NOT_INSTALLED",
             "uia_available": self.uia.available,
             "playwright_available": self.browser.available,
             "winrt_notifications": self.notifs.available,

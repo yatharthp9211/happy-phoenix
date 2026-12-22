@@ -1,0 +1,446 @@
+"""Headless-First Windows PC Control Driver powered by Vercel Labs `agent-desktop`.
+
+Wraps the native Rust `agent-desktop` CLI (zero LLM, 0 GB VRAM, Apache-2.0) to give
+Phoenix v2:
+  - Headless Windows UI Automation (`AutoSetFocus` disabled by default: no cursor
+    hijacking or focus stealing; automatic `--headed` fallback only when an action
+    returns `POLICY_DENIED` with `foreground_effect: true`).
+  - Snapshot-qualified element refs (`@<snapshot_id>:eN`) with live re-identification
+    and verified postconditions (`delivered_verified` / `delivered_unverified`).
+  - Dedicated per-integrity-level `AGENT_DESKTOP_HOME` under `phoenix_v2/data/` so
+    elevated (Admin) and non-elevated runs never collide with Windows UIPI `PERM_DENIED`.
+  - Clean fallback compatibility with `JuliaRouter.select_ui_element()`, `UIADriver`,
+    and `MirageDriver` (for pixel-only / canvas apps with no UIA tree).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Optional
+
+from phoenix_v2.config import DATA_DIR, ROOT_DIR
+
+
+def _is_windows_admin() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _default_state_home() -> Path:
+    suffix = "agent_desktop_home_admin" if _is_windows_admin() else "agent_desktop_home"
+    return DATA_DIR / suffix
+
+
+class AgentDesktopDriver:
+    """Zero-VRAM headless-first Windows UIA driver backed by `agent-desktop`."""
+
+    def __init__(
+        self,
+        binary: Optional[str] = None,
+        state_home: Optional[Path] = None,
+        dry_run: bool = False,
+    ) -> None:
+        self.dry_run = dry_run
+        self._binary = binary or self._locate_binary()
+        self.state_home = state_home or _default_state_home()
+        self.last_snapshot_id: Optional[str] = None
+        self.last_refs: list[dict[str, Any]] = []
+        self.actions_log: list[str] = []
+
+    @staticmethod
+    def _locate_binary() -> Optional[str]:
+        for name in ("agent-desktop", "agent-desktop.exe", "agent-desktop.cmd"):
+            found = shutil.which(name)
+            if found:
+                return found
+        # Bundled local copy under phoenix_v2/tools/agent-desktop/ (works outside npm global PATH)
+        tools_dir = ROOT_DIR / "tools" / "agent-desktop"
+        for cand in (
+            tools_dir / "agent-desktop.exe",
+            tools_dir / "agent-desktop.cmd",
+            tools_dir / "node_modules" / ".bin" / "agent-desktop.cmd",
+        ):
+            if cand.exists():
+                return str(cand)
+        if os.name == "nt":
+            appdata = os.environ.get("APPDATA", "")
+            if appdata:
+                for cand in (
+                    Path(appdata) / "npm" / "agent-desktop.cmd",
+                    Path(appdata) / "npm" / "agent-desktop.exe",
+                ):
+                    if cand.exists():
+                        return str(cand)
+        return None
+
+    @property
+    def available(self) -> bool:
+        if not self._binary:
+            self._binary = self._locate_binary()
+        return bool(self._binary)
+
+    @property
+    def binary_path(self) -> Optional[str]:
+        return self._binary
+
+    def _build_env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        try:
+            self.state_home.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        env["AGENT_DESKTOP_HOME"] = str(self.state_home)
+        return env
+
+    def _run(
+        self,
+        args: list[str],
+        *,
+        timeout: float = 15.0,
+        headed: bool = False,
+        stdin_text: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Run one `agent-desktop` CLI command and parse its single JSON envelope."""
+        if self.dry_run:
+            self.actions_log.append(" ".join(args))
+            return {"ok": True, "command": args[0] if args else "", "data": {"dry_run": True}}
+        if not self.available or not self._binary:
+            return {"ok": False, "error": {"code": "NOT_INSTALLED", "message": "agent-desktop CLI is not installed"}}
+
+        cmd = [self._binary]
+        if headed:
+            cmd.append("--headed")
+        cmd.extend(args)
+
+        creationflags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                env=self._build_env(),
+                creationflags=creationflags,
+            )
+            raw_out = (proc.stdout or "").strip()
+            if not raw_out:
+                err_txt = (proc.stderr or "").strip() or f"exit code {proc.returncode}"
+                return {"ok": False, "error": {"code": "EMPTY_OUTPUT", "message": err_txt}}
+            # Handle any leading notice lines before the JSON envelope
+            json_start = raw_out.find("{")
+            if json_start > 0:
+                raw_out = raw_out[json_start:]
+            parsed = json.loads(raw_out)
+            if isinstance(parsed, dict):
+                return parsed
+            return {"ok": False, "error": {"code": "INVALID_JSON", "message": raw_out[:200]}}
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": {"code": "TIMEOUT", "message": f"agent-desktop timed out after {timeout}s"}}
+        except Exception as exc:
+            return {"ok": False, "error": {"code": "EXEC_ERROR", "message": str(exc)}}
+
+    # --- Tree & Ref Utilities ---
+
+    @staticmethod
+    def flatten_refs(tree: Any) -> list[dict[str, Any]]:
+        """Extract all ref-bearing elements from an `agent-desktop` snapshot tree."""
+        refs: list[dict[str, Any]] = []
+
+        def _walk(node: Any) -> None:
+            if not isinstance(node, dict):
+                return
+            ref_id = node.get("ref_id")
+            if ref_id:
+                refs.append(
+                    {
+                        "ref_id": str(ref_id),
+                        "role": str(node.get("role") or ""),
+                        "name": str(node.get("name") or ""),
+                        "value": str(node.get("value") or ""),
+                        "description": str(node.get("description") or ""),
+                        "available_actions": list(node.get("available_actions") or []),
+                        "states": list(node.get("states") or []),
+                    }
+                )
+            for child in node.get("children") or []:
+                _walk(child)
+
+        _walk(tree)
+        return refs
+
+    @staticmethod
+    def _needs_headed_retry(resp: dict[str, Any]) -> bool:
+        if resp.get("ok"):
+            return False
+        err = resp.get("error") or {}
+        code = str(err.get("code") or "").upper()
+        details = err.get("details") or {}
+        return code == "POLICY_DENIED" and (
+            bool(details.get("foreground_effect")) or "headed" in str(err.get("message") or "").lower()
+        )
+
+    @staticmethod
+    def _delivery_status(resp: dict[str, Any]) -> str:
+        data = resp.get("data") or {}
+        disp = data.get("disposition") or {}
+        return str(disp.get("delivery") or ("ok" if resp.get("ok") else "failed"))
+
+    # --- Low-Level Commands ---
+
+    def status(self) -> dict[str, Any]:
+        return self._run(["status"], timeout=8.0)
+
+    def list_windows(self) -> list[dict[str, Any]]:
+        res = self._run(["list-windows"], timeout=8.0)
+        if not res.get("ok"):
+            return []
+        data = res.get("data") or {}
+        wins = data.get("windows") if isinstance(data, dict) else data
+        return list(wins) if isinstance(wins, list) else []
+
+    def snapshot(
+        self,
+        *,
+        app: Optional[str] = None,
+        window_id: Optional[str] = None,
+        skeleton: bool = False,
+        root_ref: Optional[str] = None,
+        interactive_only: bool = True,
+        compact: bool = True,
+        since: Optional[str] = None,
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        args = ["snapshot"]
+        if app:
+            args.extend(["--app", app])
+        if window_id:
+            args.extend(["--window-id", str(window_id)])
+        if skeleton:
+            args.append("--skeleton")
+        if root_ref:
+            args.extend(["--root", root_ref])
+        if interactive_only:
+            args.append("-i")
+        if compact:
+            args.append("--compact")
+        if since:
+            args.extend(["--since", since])
+
+        res = self._run(args, timeout=timeout)
+        if res.get("ok"):
+            data = res.get("data") or {}
+            sid = data.get("snapshot_id")
+            if sid:
+                self.last_snapshot_id = str(sid)
+            tree = data.get("tree")
+            if tree is not None:
+                self.last_refs = self.flatten_refs(tree)
+        return res
+
+    def click_ref(
+        self,
+        ref_id: str,
+        *,
+        headed: bool = False,
+        wait_for: Optional[str] = None,
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        args = ["click", ref_id]
+        if wait_for:
+            args.extend(["--wait-for", wait_for])
+        res = self._run(args, headed=headed, timeout=timeout)
+        if not headed and self._needs_headed_retry(res):
+            res = self._run(args, headed=True, timeout=timeout)
+        self.actions_log.append(f"click:{ref_id}:{self._delivery_status(res)}")
+        return res
+
+    def set_value(self, ref_id: str, value: str, *, headed: bool = False) -> dict[str, Any]:
+        args = ["set-value", ref_id, "--stdin"]
+        res = self._run(args, headed=headed, stdin_text=value)
+        if not headed and self._needs_headed_retry(res):
+            res = self._run(args, headed=True, stdin_text=value)
+        self.actions_log.append(f"set_value:{ref_id}:{self._delivery_status(res)}")
+        return res
+
+    def type_ref(self, ref_id: str, text: str, *, headed: bool = False) -> dict[str, Any]:
+        args = ["type", ref_id, "--stdin"]
+        res = self._run(args, headed=headed, stdin_text=text)
+        if not headed and self._needs_headed_retry(res):
+            res = self._run(args, headed=True, stdin_text=text)
+        self.actions_log.append(f"type:{ref_id}:{self._delivery_status(res)}")
+        return res
+
+    def press_keys(
+        self,
+        keys: str,
+        *,
+        app: Optional[str] = None,
+        window_id: Optional[str] = None,
+        headed: bool = True,
+    ) -> dict[str, Any]:
+        args = ["press", keys]
+        if app:
+            args.extend(["--app", app])
+        if window_id:
+            args.extend(["--window-id", str(window_id)])
+        res = self._run(args, headed=headed)
+        self.actions_log.append(f"press:{keys}:{self._delivery_status(res)}")
+        return res
+
+    def launch_app(self, target: str, *, cdp_port: Optional[int] = None) -> dict[str, Any]:
+        args = ["launch", target]
+        if cdp_port is not None:
+            args.extend(["--cdp", str(cdp_port)])
+        res = self._run(args, timeout=20.0)
+        self.actions_log.append(f"launch:{target}:{res.get('ok')}")
+        return res
+
+    def close_app(self, app: str) -> dict[str, Any]:
+        res = self._run(["close-app", app], timeout=10.0)
+        self.actions_log.append(f"close_app:{app}:{res.get('ok')}")
+        return res
+
+    # --- High-Level Smart Helpers for Phoenix ---
+
+    @staticmethod
+    def _pick_best_ref(
+        target_name: str,
+        refs: list[dict[str, Any]],
+        *,
+        editable_only: bool = False,
+        julia: Any = None,
+    ) -> Optional[dict[str, Any]]:
+        if not refs:
+            return None
+        pool = refs
+        if editable_only:
+            ed = [
+                r for r in refs
+                if any(k in r.get("role", "").lower() for k in ("edit", "text", "input", "combo", "search"))
+                or any(a in ("SetValue", "TypeText") for a in r.get("available_actions", []))
+            ]
+            if ed:
+                pool = ed
+
+        t_low = " ".join((target_name or "").lower().split()).strip()
+        if not t_low:
+            return pool[0] if editable_only and pool else None
+
+        # 1. Exact or substring name match
+        for r in pool:
+            if r.get("name", "").strip().lower() == t_low:
+                return r
+        sub_hits = [r for r in pool if t_low in r.get("name", "").strip().lower()]
+        if len(sub_hits) == 1:
+            return sub_hits[0]
+
+        # 2. Julia-1 Mind2Web semantic element picker (0 VRAM CPU)
+        if julia is not None and hasattr(julia, "select_ui_element"):
+            idx, score = julia.select_ui_element(target_name, pool[:20])
+            if idx is not None and score >= 0.45 and 0 <= idx < len(pool):
+                return pool[idx]
+
+        # 3. Token overlap fallback
+        t_tokens = set(re.findall(r"\w+", t_low))
+        best: Optional[dict[str, Any]] = None
+        best_score = 0.0
+        for r in pool:
+            label = f"{r.get('name', '')} {r.get('description', '')} {r.get('role', '')}".lower()
+            r_tokens = set(re.findall(r"\w+", label))
+            if not t_tokens or not r_tokens:
+                continue
+            overlap = len(t_tokens & r_tokens) / max(1, len(t_tokens))
+            if overlap > best_score:
+                best_score = overlap
+                best = r
+        return best if best_score >= 0.5 else (sub_hits[0] if sub_hits else None)
+
+    def find_and_click(
+        self,
+        target_name: str,
+        *,
+        app: Optional[str] = None,
+        julia: Any = None,
+    ) -> Optional[str]:
+        """Snapshot the active/target window, pick the best `@snap:eN` ref, and click headlessly."""
+        if self.dry_run:
+            self.actions_log.append(f"find_and_click:{target_name}")
+            return f"[DRY_RUN][agent-desktop] Clicked '{target_name}'"
+        if not self.available:
+            return None
+
+        snap = self.snapshot(app=app, interactive_only=True, compact=True)
+        if not snap.get("ok") or not self.last_refs:
+            return None
+        chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+        if not chosen:
+            return None
+        res = self.click_ref(chosen["ref_id"])
+        if not res.get("ok"):
+            return None
+        delivery = self._delivery_status(res)
+        label = chosen.get("name") or chosen["ref_id"]
+        return f"Clicked '{label}' via agent-desktop ({chosen['ref_id']}, {delivery})."
+
+    def find_and_type(
+        self,
+        target_name: str,
+        text: str,
+        *,
+        press_enter: bool = False,
+        app: Optional[str] = None,
+        julia: Any = None,
+    ) -> Optional[str]:
+        """Snapshot interactive controls, locate the input box ref, set/type text, and optionally press Enter."""
+        if self.dry_run:
+            self.actions_log.append(f"find_and_type:{target_name}:{text[:30]}")
+            return f"[DRY_RUN][agent-desktop] Typed '{text}' into '{target_name}'"
+        if not self.available:
+            return None
+
+        snap = self.snapshot(app=app, interactive_only=True, compact=True)
+        if not snap.get("ok") or not self.last_refs:
+            return None
+        chosen = self._pick_best_ref(target_name, self.last_refs, editable_only=True, julia=julia)
+        if not chosen:
+            return None
+
+        ref_id = chosen["ref_id"]
+        # Prefer semantic, idempotent set-value; fall back to type
+        res = self.set_value(ref_id, text)
+        if not res.get("ok"):
+            res = self.type_ref(ref_id, text)
+        if not res.get("ok"):
+            return None
+        if press_enter:
+            self.press_keys("enter", app=app, headed=True)
+        label = chosen.get("name") or ref_id
+        return f"Entered text into '{label}' via agent-desktop ({ref_id}, {self._delivery_status(res)})."
+
+    def read_screen_summary(self, *, app: Optional[str] = None, max_items: int = 25) -> str:
+        """Return a compact, token-lean list of visible interactive controls with `@snap:eN` refs."""
+        if self.dry_run:
+            return "[DRY_RUN] agent-desktop snapshot summary"
+        if not self.available:
+            return ""
+        snap = self.snapshot(app=app, interactive_only=True, compact=True)
+        if not snap.get("ok") or not self.last_refs:
+            return ""
+        lines = []
+        for r in self.last_refs[:max_items]:
+            name = r.get("name") or r.get("description") or r.get("value") or "(unnamed)"
+            lines.append(f"- [{r.get('role', 'ctrl')}] {name[:60]} ({r['ref_id']})")
+        return "\n".join(lines)

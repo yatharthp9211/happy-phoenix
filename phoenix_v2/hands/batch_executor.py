@@ -123,6 +123,7 @@ class BatchExecutor:
         mirage_read_fn: Optional[Callable[[], str]] = None,
         skill_packs: Optional[SkillPackRegistry] = None,
         youtube: Any = None,
+        agent_desktop: Any = None,
         dry_run: bool = False,
     ) -> None:
         self.cfg = cfg
@@ -132,6 +133,7 @@ class BatchExecutor:
         self.uia = uia
         self.browser = browser
         self.youtube = youtube
+        self.agent_desktop = agent_desktop
         self.vision_fn = vision_fn
         self.notif_read_fn = notif_read_fn
         self.mirage_read_fn = mirage_read_fn
@@ -492,6 +494,10 @@ class BatchExecutor:
         return f"Scrolled {amount}"
 
     def _do_click_named(self, target: str) -> str:
+        if self.agent_desktop and getattr(self.agent_desktop, "available", False):
+            ok, msg = self.agent_desktop.find_and_click(target, julia=self.julia)
+            if ok:
+                return msg
         candidates = self.uia.snapshot_elements(max_elements=20)
         if candidates:
             idx, score = self.julia.select_ui_element(target, candidates)

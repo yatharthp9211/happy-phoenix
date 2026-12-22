@@ -7,8 +7,9 @@ __pycache__/
 phoenix_v2/.venv/
 venv/
 
-# Local Models & Caches (multi-GB)
+# Local Models, Tools & Caches (multi-GB / binaries)
 phoenix_v2/models/
+phoenix_v2/tools/
 *.gguf
 *.bin
 *.onnx
