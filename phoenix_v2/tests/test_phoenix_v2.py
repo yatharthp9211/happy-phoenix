@@ -125,6 +125,37 @@ class TestPhoenixV2(unittest.TestCase):
         briefing = self.db.get_briefing_since(start)
         self.assertEqual(briefing["auto_replies"], 1)
 
+        # Generic WhatsApp placeholder banners & empty bodies must be ignored
+        for idx, (snd, bdy) in enumerate(
+            [
+                ("You may have new messages", ""),
+                ("Checking for new messages", ""),
+                ("Yug Bhai", ""),
+                ("Yug Bhai", "You may have new messages"),
+            ],
+            start=10,
+        ):
+            res = daemon.handle_incoming(IncomingNotification(idx, "whatsapp", snd, bdy))
+            self.assertEqual(res["action"], "IGNORE", f"Expected IGNORE for ({snd!r}, {bdy!r})")
+
+    def test_tier1_friend_reply_prompt_always_enforces_hinglish(self) -> None:
+        from phoenix_v2.brain.planner import build_reply_system_prompt
+
+        t1_prompt = build_reply_system_prompt(
+            self.cfg,
+            {"name": "Yug Bhai", "trust_tier": TrustTier.TIER_1_FRIEND.value},
+            [],
+        )
+        self.assertIn("Always reply in natural, casual Hinglish", t1_prompt)
+        self.assertIn("Roman/Latin script", t1_prompt)
+
+        t3_prompt = build_reply_system_prompt(
+            self.cfg,
+            {"name": "Principal", "trust_tier": TrustTier.TIER_3_APPROVAL.value},
+            [],
+        )
+        self.assertNotIn("Always reply in natural, casual Hinglish", t3_prompt)
+
     def test_gpu_guard_blocks_all_models_when_no_gpu(self) -> None:
         from phoenix_v2.brain.server_manager import DualServerManager, GPUNotAvailableError
 

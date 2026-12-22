@@ -139,8 +139,9 @@ _SYSTEM_SENDERS = frozenset({
 })
 
 _SYSTEM_BODY_RE = re.compile(
-    r"^(?:checking for new messages|you may have new messages|\d+\s+new messages?|"
-    r"\d+\s+messages?\s+from\s+\d+\s+chats?|syncing|backing up|whatsapp web is currently active)$",
+    r"^(?:checking for (?:new )?messages|you may have new messages|\d+\s+new messages?|"
+    r"\d+\s+messages?\s+from\s+\d+\s+chats?|syncing.*|backing up.*|restoring messages.*|"
+    r"connecting\.{0,3}|waiting for this message.*|whatsapp web is currently active)$",
     re.I,
 )
 
@@ -161,9 +162,11 @@ def is_noise_notification(sender: str, body: str) -> bool:
         return True
     if not any(ch.isalnum() for ch in s_clean):
         return True
+    if not b_clean:
+        return True
     if "via phone link" in b_low or b_low == "whatsapp private":
         return True
-    if b_low and _SYSTEM_BODY_RE.match(b_low):
+    if _SYSTEM_BODY_RE.match(s_low) or _SYSTEM_BODY_RE.match(b_low):
         return True
     combined = f"{s_clean} {b_clean}"
     return bool(_OTP_SPAM_RE.search(combined))

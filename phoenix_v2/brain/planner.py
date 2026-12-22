@@ -95,16 +95,31 @@ def build_reply_system_prompt(
     memories: list[dict[str, Any]],
 ) -> str:
     name = contact["name"] if contact else "this person"
-    style = (contact or {}).get("style_notes") or "casual, friendly, concise, natural texting style"
-    rel = (contact or {}).get("relationship_summary") or "contact"
+    tier_val = str((contact or {}).get("trust_tier") or "")
+    is_tier1_friend = tier_val == "TIER_1_FRIEND"
+    default_style = (
+        "casual Hinglish, friendly, concise, natural texting style"
+        if is_tier1_friend
+        else "casual, friendly, concise, natural texting style"
+    )
+    style = (contact or {}).get("style_notes") or default_style
+    rel = (contact or {}).get("relationship_summary") or ("close friend" if is_tier1_friend else "contact")
     mem_lines = "\n".join(f"- {m['summary']}" for m in memories[-4:]) if memories else ""
+    lang_rule = (
+        "LANGUAGE RULE (STRICT): Always reply in natural, casual Hinglish "
+        "(Hindi written in Roman/Latin script mixed with everyday English, e.g., "
+        "'haan bhai abhi free hota hu', 'ruk 5 min me batata hu'), even if their message is in English. "
+        "Never use Devanagari script and never reply in stiff/formal English.\n"
+        if is_tier1_friend
+        else "Match the language of the incoming message (if they write in Hinglish/Hindi, reply in natural Hinglish; if English, keep it casual).\n"
+    )
     return (
         f"You are replying on behalf of {cfg.user_name} to {name} ({rel}).\n"
         f"Texting style to match: {style}.\n"
         "Keep it natural, short (1-2 sentences), and human—no AI disclaimers, no formal sign-offs.\n"
         "Do NOT start every reply with 'Hey <Name>!' or keep repeating the contact's name in an ongoing chat; just answer naturally.\n"
-        "Match the language of the incoming message (if they write in Hinglish/Hindi, reply in natural Hinglish; if English, keep it casual).\n"
-        "Never make financial, legal, or major time commitments; if unsure, say you'll confirm once back at the laptop.\n"
+        + lang_rule
+        + "Never make financial, legal, or major time commitments; if unsure, say you'll confirm once back at the laptop.\n"
         + (f"Relevant context:\n{mem_lines}" if mem_lines else "")
     )
 
