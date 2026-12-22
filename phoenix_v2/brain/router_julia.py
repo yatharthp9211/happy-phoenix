@@ -61,7 +61,10 @@ _ERROR_LOG_RE = re.compile(
 
 _ACADEMIC_SOLVE_RE = re.compile(
     r"(?:\b(?:find|calculate|compute|derive|solve|prove|evaluate|determine)\s+(?:the\s+)?(?:value\s+of\s+)?(?:[A-Za-z]\b|height|velocity|speed|force|mass|energy|momentum|acceleration|work|power|current|voltage|resistance|angle|area|volume|roots?|limit|integral|derivative|probability|ratio|time|distance|displacement)\b|"
-    r"\b(?:pendulum|pendulem|projectile|kinematics|thermodynamics|electrostatics|capacitance|inductance|quadratic|polynomial|matrix|matrices|determinant|stoichiometry|molarity|enthalpy|entropy)\b)",
+    r"\bthen\s+the\s+(?:value|distance|area|volume|ratio|sum|product|number|equation|length|angle|probability|maximum|minimum|range|domain)\b|"
+    r"\b(?:pendulum|pendulem|projectile|kinematics|thermodynamics|electrostatics|capacitance|inductance|quadratic|polynomial|matrix|matrices|determinant|stoichiometry|molarity|enthalpy|entropy|"
+    r"ellipse|hyperbola|parabola|eccentricity|directri(?:x|ces)|foci|latus\s+rectum|semi-?major|semi-?minor|major\s+axis|minor\s+axis|asymptote|conic|"
+    r"trigonometr\w*|logarithm\w*|differential\s+equation|eigenvalue|binomial|permutation|combination|moment\s+of\s+inertia|refraction|diffraction|interference|electric\s+field|magnetic\s+field|kirchhoff|gauss'?s?\s+law|hybridization|isomerism|equilibrium)\b)",
     re.I,
 )
 _HYPOTHETICAL_CHAT_RE = re.compile(

@@ -188,6 +188,18 @@ class TestAgentDesktopDriver(unittest.TestCase):
         out = ex._do_web_search("quantum computing on google in a new tab")
         self.assertEqual(out, "[DRY_RUN] Opened web search for 'quantum computing'")
 
+        # Pasted JEE maths / conic sections problems must route to CHAT_ONLY, never Calculator
+        from phoenix_v2.brain.router_julia import JuliaRouter
+
+        jr = JuliaRouter()
+        route, _ = jr.route_turn(
+            "The eccentricity of an ellipse E with centre at the origin O is sqrt(3)/2 and its directrices are x = +-4*sqrt(3)/3. "
+            "Let H be a hyperbola whose eccentricity is equal to the length of semi-major axis of E, "
+            "and whose length of latus rectum is equal to the length of minor axis of E. "
+            "Then the distance between the foci of H is :"
+        )
+        self.assertEqual(route, "CHAT_ONLY")
+
 
 if __name__ == "__main__":
     unittest.main()
