@@ -521,6 +521,10 @@ class AgentDesktopDriver:
             def _cb(hwnd, _lp):
                 if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
                     return True
+                # Skip click-through / tool / non-activating overlays (FPS/CPU HUDs, Dynamic Island pills)
+                ex_style = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
+                if ex_style & (0x00000020 | 0x00000080 | 0x08000000):
+                    return True
                 # Skip DWM-cloaked UWP windows (hidden on another desktop or suspended)
                 if dwmapi is not None:
                     cloaked = ctypes.c_int(0)
@@ -540,7 +544,6 @@ class AgentDesktopDriver:
                 if not user32.GetWindowRect(hwnd, rect):
                     return True
                 w, h = rect[2] - rect[0], rect[3] - rect[1]
-                # Skip tiny overlays/pills (e.g. Dynamic Island media bar, FPS HUDs)
                 if w < 300 or h < 200:
                     return True
                 pid = ctypes.c_ulong(0)
@@ -627,7 +630,12 @@ class AgentDesktopDriver:
                     if wid not in seen_ids:
                         ordered_wins.append(win)
             elif not ordered_wins:
-                ordered_wins = windows[:1]
+                browser_wins = [
+                    w for w in windows
+                    if any(b in f"{w.get('title', '')} {w.get('app', '')}".lower() for b in ("chrome", "edge", "brave", "firefox", "google"))
+                    and "phoenix" not in f"{w.get('title', '')} {w.get('app', '')}".lower()
+                ]
+                ordered_wins = browser_wins[:2] if browser_wins else windows[:1]
 
             for win in ordered_wins:
                 meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
@@ -642,6 +650,9 @@ class AgentDesktopDriver:
                             break
                 if chosen is not None:
                     break
+            if not chosen:
+                sample_links = [r.get("name", "")[:35] for r in self.last_refs if "link" in r.get("role", "").lower() or "heading" in r.get("role", "").lower()][:6]
+                print(f"[AGENT_DESKTOP] miss target={target_name!r} top_z=({top_pid}, {top_title!r}) matched_wins={len(ordered_wins)} refs={len(self.last_refs)} sample={sample_links}")
 
         if not chosen:
             return None
