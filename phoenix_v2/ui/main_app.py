@@ -21,6 +21,7 @@ from phoenix_v2.config import DOWNLOADS_DIR, MODELS_DIR, PhoenixConfig, TrustTie
 from phoenix_v2.daemon.event_bus import Event, EventBus, EventType
 from phoenix_v2.memory.db import PhoenixDB
 from phoenix_v2.ui.phoenix_rig import HAS_PYQT6, MOOD_PRESETS, PhoenixRigWidget
+from phoenix_v2.ui.rich_text import render_markdown_latex_html
 
 if HAS_PYQT6:
     from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal  # type: ignore
@@ -663,7 +664,13 @@ def create_main_app_window(
 
             meta = QLabel(f"{'🧑 Yatharth' if is_user else '🔥 Phoenix'}  ·  {format_timestamp(ts)}")
             meta.setStyleSheet("font-size: 10px; font-weight: 700; color: #94a3b8; background: transparent; border: none;")
-            body = QLabel(text)
+            body = QLabel()
+            if is_user:
+                body.setTextFormat(Qt.TextFormat.PlainText)
+                body.setText(text)
+            else:
+                body.setTextFormat(Qt.TextFormat.RichText)
+                body.setText(render_markdown_latex_html(text, dark=(self._theme != "light")))
             body.setWordWrap(True)
             body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             body.setStyleSheet("font-size: 13px; background: transparent; border: none;")
@@ -918,7 +925,7 @@ def create_main_app_window(
                         self._stream_buffer = ""
                         self._stream_label = self._add_message_bubble("", is_user=False)
                     self._stream_buffer += chunk
-                    self._stream_label.setText(self._stream_buffer + "▌")
+                    self._stream_label.setText(render_markdown_latex_html(self._stream_buffer + "▌", dark=(self._theme != "light")))
             elif ev.type == EventType.ASSISTANT_STREAM_END:
                 ev_sid = ev.payload.get("session_id")
                 if self._current_session_id and ev_sid != self._current_session_id:
@@ -926,7 +933,7 @@ def create_main_app_window(
                     return
                 final_txt = str(ev.payload.get("text", "")) or self._stream_buffer
                 if self._stream_label is not None:
-                    self._stream_label.setText(final_txt)
+                    self._stream_label.setText(render_markdown_latex_html(final_txt, dark=(self._theme != "light")))
                     self._stream_label = None
                 elif final_txt:
                     self._add_message_bubble(final_txt, is_user=False)

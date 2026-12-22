@@ -18,6 +18,8 @@ import re
 import time
 from typing import Any, Optional
 
+from phoenix_v2.ui.rich_text import render_markdown_latex_html
+
 _MOOD_CELEBRATE_RE = re.compile(
     r"\b(awesome|amazing|nice|yay|woohoo|thanks|thank you|haha|lol|lmao|perfect|crushed|congrats|let'?s go|love it|great job|well done|fixed it)\b|[🎉🔥🥳]",
     re.I,
@@ -489,7 +491,13 @@ def create_island_window(
 
             is_user = kind == "user"
             meta = QLabel(f"{'🧑 You' if is_user else '🔥 Phoenix'}  ·  {format_timestamp(ts)}")
-            body = QLabel(text)
+            body = QLabel()
+            if is_user:
+                body.setTextFormat(Qt.TextFormat.PlainText)
+                body.setText(text)
+            else:
+                body.setTextFormat(Qt.TextFormat.RichText)
+                body.setText(render_markdown_latex_html(text, dark=True))
             body.setWordWrap(True)
             body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             body.setStyleSheet("font-size: 12px; background: transparent;")
@@ -816,7 +824,7 @@ def create_island_window(
                         self._stream_buffer = ""
                         self._stream_label = self._add_bubble("", kind="phoenix")
                     self._stream_buffer += chunk
-                    self._stream_label.setText(self._stream_buffer + "▌")
+                    self._stream_label.setText(render_markdown_latex_html(self._stream_buffer + "▌", dark=True))
                     self.chat_scroll.verticalScrollBar().setValue(self.chat_scroll.verticalScrollBar().maximum())
             elif ev.type == EventType.ASSISTANT_STREAM_END:
                 self._busy = False
@@ -826,7 +834,7 @@ def create_island_window(
                     return
                 final_txt = str(ev.payload.get("text", "")) or self._stream_buffer
                 if self._stream_label is not None:
-                    self._stream_label.setText(final_txt)
+                    self._stream_label.setText(render_markdown_latex_html(final_txt, dark=True))
                     self._stream_label = None
                 elif final_txt:
                     self._add_bubble(final_txt, kind="phoenix")

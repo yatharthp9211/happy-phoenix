@@ -183,8 +183,8 @@ class BatchExecutor:
 
                 @cactus.tool
                 def web_search(query: str) -> str:
-                    """Search Google for a query in the web browser."""
-                    return self.browser.navigate("https://www.google.com/search?q=" + quote_plus(query.strip()))
+                    """Search the web for a query in the user's default browser (avoids Playwright reCAPTCHA)."""
+                    return self._do_web_search(query)
 
                 @cactus.tool
                 def scroll_page(direction: str = "down", amount: int = 3) -> str:
@@ -356,10 +356,9 @@ class BatchExecutor:
             press_enter = bool(re.search(r"(?:press\s+(?:enter|return)|and\s+enter)\b", s, re.I))
             return (True, self._do_type(m.group(1), press_enter))
 
-        m = re.match(r"^(?:google|search(?:\s+web)?)\s+(?:for\s+)?[\"']?(.+?)[\"']?$", s, re.I)
+        m = re.match(r"^(?:google|search(?:\s+web)?)\s+(?:for\s+)?[\"']?(.+?)[\"']?(?:\s+on\s+(?:google|web|browser))?$", s, re.I)
         if m:
-            url = "https://www.google.com/search?q=" + quote_plus(m.group(1).strip())
-            return (True, self.browser.navigate(url))
+            return (True, self._do_web_search(m.group(1)))
 
         m = re.match(r"^(?:surf|browse|go to|open)\s+((?:https?://)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,12}(?:/\S*)?)$", s, re.I)
         if m:
@@ -470,6 +469,21 @@ class BatchExecutor:
         else:
             mag = 400
         return max(-3000, min(3000, direction * mag))
+
+    def _do_web_search(self, query: str) -> str:
+        """Open a web search in the user's real default browser (avoids Playwright Chromium reCAPTCHA)."""
+        clean = " ".join((query or "").split()).strip(" '\" ")
+        for tail in (" on google", " on web", " on browser", " in google"):
+            if clean.lower().endswith(tail):
+                clean = clean[: -len(tail)].strip(" '\" ")
+        if not clean:
+            return "Please provide a search query."
+        url = "https://" + "www.google.com/search?q=" + quote_plus(clean)
+        if self.dry_run:
+            return f"[DRY_RUN] Opened web search for '{clean}'"
+        import webbrowser
+        webbrowser.open(url)
+        return f"Opened Google search for \"{clean}\" in your default browser."
 
     def _do_scroll(self, amount: int) -> str:
         if not pyautogui:

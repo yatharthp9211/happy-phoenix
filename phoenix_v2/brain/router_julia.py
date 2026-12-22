@@ -59,6 +59,17 @@ _ERROR_LOG_RE = re.compile(
 )
 
 
+_ACADEMIC_SOLVE_RE = re.compile(
+    r"(?:\b(?:find|calculate|compute|derive|solve|prove|evaluate|determine)\s+(?:the\s+)?(?:value\s+of\s+)?(?:[A-Za-z]\b|height|velocity|speed|force|mass|energy|momentum|acceleration|work|power|current|voltage|resistance|angle|area|volume|roots?|limit|integral|derivative|probability|ratio|time|distance|displacement)\b|"
+    r"\b(?:pendulum|pendulem|projectile|kinematics|thermodynamics|electrostatics|capacitance|inductance|quadratic|polynomial|matrix|matrices|determinant|stoichiometry|molarity|enthalpy|entropy)\b)",
+    re.I,
+)
+_EXPLICIT_PC_APP_RE = re.compile(
+    r"\b(open|launch|close|click|whatsapp|youtube|yt|spotify|chrome|notepad|vscode|vs\s+code|gemini|volume|brightness|battery|screenshot|lock\s+pc|notif|unread|send\s+(?:a\s+)?(?:msg|message|text)|dm\b|reply\s+to)\b",
+    re.I,
+)
+
+
 class JuliaRouter:
     """Thin wrapper over SupersonicLabs/Julia-1 (and yp9211/julia-1-mind2web-finetuned)."""
 
@@ -98,6 +109,18 @@ class JuliaRouter:
         if not text:
             return ("IGNORE", 1.0)
 
+        # Pasted error logs / tracebacks / console warnings must ALWAYS go to CHAT_ONLY, never UI automation
+        if _ERROR_LOG_RE.search(text):
+            return ("CHAT_ONLY", 0.96)
+
+        # Pure academic / math / physics questions ("...then find H") must go to CHAT_ONLY, not Calculator/Google
+        if _ACADEMIC_SOLVE_RE.search(text) and not _EXPLICIT_PC_APP_RE.search(text):
+            return ("CHAT_ONLY", 0.94)
+
+        # Question-form informational queries ("how do I scroll in Excel?", "what is a WhatsApp bot?")
+        if _QUESTION_CHAT_RE.match(text):
+            return ("CHAT_ONLY", 0.90)
+
         if self.is_model_loaded:
             try:
                 state = f"Active window: {active_app or 'Desktop'}\nUser input: {text}"
@@ -119,14 +142,6 @@ class JuliaRouter:
                     return (ROUTE_OPTIONS[idx], prob)
             except Exception:
                 pass
-
-        # Pasted error logs / tracebacks / console warnings must ALWAYS go to CHAT_ONLY, never UI automation
-        if _ERROR_LOG_RE.search(text):
-            return ("CHAT_ONLY", 0.96)
-
-        # Question-form informational queries ("how do I scroll in Excel?", "what is a WhatsApp bot?")
-        if _QUESTION_CHAT_RE.match(text):
-            return ("CHAT_ONLY", 0.90)
 
         if _MULTI_CUES.search(text):
             return ("MULTI_STEP_TASK", 0.85)

@@ -103,6 +103,11 @@ class BrowserDriver:
             str(self.user_data_dir),
             headless=False,
             viewport={"width": 1280, "height": 800},
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-first-run",
+                "--disable-session-crashed-bubble",
+            ],
         )
         self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         return True
