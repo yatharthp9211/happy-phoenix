@@ -249,11 +249,13 @@ class GeminiDriver:
                         try:
                             ctype = ctrl.ControlTypeName
                             name = (ctrl.Name or "").strip().lower()
-                            if ctype in ("EditControl", "DocumentControl"):
+                            if ctype == "EditControl":
                                 rect = ctrl.BoundingRectangle
-                                if rect and rect.right > rect.left + 80 and rect.bottom > rect.top + 14:
+                                h = (rect.bottom - rect.top) if rect else 0
+                                w = (rect.right - rect.left) if rect else 0
+                                if rect and w > 80 and 14 < h < 260:
                                     cy = (rect.top + rect.bottom) // 2
-                                    if any(k in name for k in ("prompt", "gemini", "ask", "message", "enter")):
+                                    if any(k in name for k in ("prompt", "ask", "follow-up", "message", "enter")):
                                         best_box = ((rect.left + rect.right) // 2, cy)
                                         break
                                     if cy > best_y and cy > (wrect.top + int((wrect.bottom - wrect.top) * 0.55)):
@@ -269,7 +271,7 @@ class GeminiDriver:
                         return True
             except Exception:
                 pass
-        # Clean geometric fallback inside Gemini window bounds
+        # Clean geometric fallback inside Gemini window bounds (above the bottom toolbar row)
         if os.name == "nt" and pyautogui is not None:
             try:
                 class _RECT(ctypes.Structure):
@@ -278,7 +280,7 @@ class GeminiDriver:
                 ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
                 if r.right > r.left + 200 and r.bottom > r.top + 200:
                     cx = (r.left + r.right) // 2
-                    cy = r.bottom - 95
+                    cy = r.bottom - 140
                     pyautogui.click(cx, cy)
                     time.sleep(0.12)
                     return True
