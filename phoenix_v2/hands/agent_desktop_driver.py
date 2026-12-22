@@ -647,9 +647,9 @@ class AgentDesktopDriver:
             def _cb(hwnd, _lp):
                 if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
                     return True
-                # Skip click-through / tool / non-activating overlays (FPS/CPU HUDs, Dynamic Island pills)
+                # Skip topmost overlays (Dynamic Islands, media pills, FPS HUDs) and tool/transparent/noactivate windows
                 ex_style = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
-                if ex_style & (0x00000020 | 0x00000080 | 0x08000000):
+                if ex_style & (0x00000008 | 0x00000020 | 0x00000080 | 0x08000000):
                     return True
                 # Skip DWM-cloaked UWP windows (hidden on another desktop or suspended)
                 if dwmapi is not None:
@@ -754,15 +754,8 @@ class AgentDesktopDriver:
                         w for w in windows
                         if (w_pid := (w.get("pid") or w.get("process_id"))) and int(w_pid) == top_pid
                     )
-            # For ordinal/on-screen requests, stay strictly on the visible top window behind Phoenix
-            is_ordinal_or_screen = (ord_idx > 0) or ("on my screen" in (target_name or "").lower())
-            if not is_ordinal_or_screen:
-                seen_ids = {w.get("id") or w.get("window_id") for w in ordered_wins}
-                for win in windows[:5]:
-                    wid = win.get("id") or win.get("window_id")
-                    if wid not in seen_ids:
-                        ordered_wins.append(win)
-            elif not ordered_wins:
+            # Stay strictly on the visible top window behind Phoenix (never click hidden background apps like Spotify)
+            if not ordered_wins:
                 browser_wins = [
                     w for w in windows
                     if any(b in f"{w.get('title', '')} {w.get('app', '')}".lower() for b in ("chrome", "edge", "brave", "firefox", "google"))
@@ -789,7 +782,7 @@ class AgentDesktopDriver:
                     window_id=str(wid),
                     interactive_only=True,
                     compact=True,
-                    max_depth=24 if is_ordinal_or_screen else None,
+                    max_depth=24,
                     timeout=6.0,
                 )
                 if alt.get("ok") and self.last_refs:
