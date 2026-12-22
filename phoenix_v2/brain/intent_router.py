@@ -456,8 +456,10 @@ class TurnIntentRouter:
                     "and post",
                 )
             )
-            if any(k in low for k in ("type", "write", "textbox", "text box", "input", "box", "screen", "screeen")):
+            if any(k in low for k in ("type", "write", "textbox", "text box", "input", "box")):
                 return TurnIntent(kind="screen_type", query=target, message=msg, action="enter" if enter else "", confidence=conf)
+            if low.startswith(("open ", "click ", "tap ", "select ")):
+                return TurnIntent(kind="screen_click", query=raw, confidence=conf)
             return None
 
         return None

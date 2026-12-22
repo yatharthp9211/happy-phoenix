@@ -61,7 +61,8 @@ class PhoenixOrchestrator:
         self.servers = DualServerManager(self.cfg)
         gpu_ok, _ = self.servers.has_gpu()
         julia_dir = self.cfg.julia_model_dir if (not self.cfg.require_gpu or gpu_ok) else None
-        self.julia = JuliaRouter(julia_dir)
+        embed_dir = self.cfg.julia_model_dir.parent / "router_embed" if not dry_run else None
+        self.julia = JuliaRouter(julia_dir, embed_model_dir=embed_dir)
         self.intent_router = TurnIntentRouter(dry_run=dry_run)
         self.uia = UIADriver()
         self.mirage = MirageDriver(dry_run=dry_run)

@@ -78,14 +78,135 @@ _EXPLICIT_PC_APP_RE = re.compile(
 )
 
 
-class JuliaRouter:
-    """Thin wrapper over SupersonicLabs/Julia-1 (and yp9211/julia-1-mind2web-finetuned)."""
+class EmbeddingTurnRouter:
+    """Zero-regex CPU embedding similarity router (Alibaba-NLP/gte-modernbert-base, 0 GB VRAM).
 
-    def __init__(self, model_dir: Optional[Path] = None) -> None:
+    Pre-computes L2-normalized prototype embeddings once at startup so every user turn
+    requires only a single CPU forward pass (~20 ms) + cosine dot product.
+    """
+
+    PROTOTYPES: dict[str, list[str]] = {
+        "CHAT_ONLY": [
+            "What is the capital of France? Explain how photosynthesis works.",
+            "The eccentricity of an ellipse is sqrt(3)/2. Derive the formula and find the distance between foci.",
+            "How do I scroll in Excel? How do I use shortcuts in Word? Can you open apps?",
+            "What if I give you a physical body and connect you to the internet? Tell me a joke.",
+            "Traceback (most recent call last): ValueError: invalid literal. Why did this Python error happen?",
+            "Ye physics ka question solve kar de bhai, explain rotational motion for class 12.",
+        ],
+        "FAST_ACTION": [
+            "open notepad",
+            "launch calculator",
+            "open settings",
+            "open the 2nd link on my screen",
+            "click the 1st tab",
+            "scroll down 6 clicks",
+            "mute volume",
+            "take a screenshot",
+        ],
+        "MULTI_STEP_TASK": [
+            "search for best mechanical keyboards in a new browser tab",
+            "search for a topic in a new tab, then open notepad and type my revision note",
+            "play lo-fi chill beats on youtube, then open notepad and type my shopping list",
+            "open calculator and calculate 999 * 12 then write the answer in notepad",
+            "open whatsapp and reply to Aarav that I am coming in 5 mins",
+            "go to settings, open System, then click Display",
+        ],
+    }
+
+    def __init__(self, model_dir: Path) -> None:
+        self.model_dir = Path(model_dir)
+        self._tokenizer: Any = None
+        self._model: Any = None
+        self._proto_routes: list[str] = []
+        self._proto_matrix: Any = None
+        self._loaded = False
+        self._load_error: Optional[str] = None
+        self._try_load()
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._loaded and self._model is not None and self._proto_matrix is not None
+
+    def _encode(self, texts: list[str]) -> Any:
+        import torch
+        import torch.nn.functional as F
+
+        enc = self._tokenizer(
+            texts,
+            padding=True,
+            truncation=True,
+            max_length=256,
+            return_tensors="pt",
+        )
+        with torch.no_grad():
+            out = self._model(**enc)
+            cls_emb = out.last_hidden_state[:, 0]
+            return F.normalize(cls_emb, p=2, dim=-1)
+
+    def _try_load(self) -> None:
+        try:
+            if not self.model_dir.is_dir() or not (self.model_dir / "config.json").is_file():
+                return
+            from transformers import AutoModel, AutoTokenizer
+
+            self._tokenizer = AutoTokenizer.from_pretrained(str(self.model_dir), local_files_only=True)
+            self._model = AutoModel.from_pretrained(str(self.model_dir), local_files_only=True)
+            self._model.eval()
+            all_texts: list[str] = []
+            all_routes: list[str] = []
+            for route, samples in self.PROTOTYPES.items():
+                for s in samples:
+                    all_routes.append(route)
+                    all_texts.append(s)
+            self._proto_routes = all_routes
+            self._proto_matrix = self._encode(all_texts)
+            self._loaded = True
+        except Exception as exc:
+            self._load_error = str(exc)
+            self._loaded = False
+
+    def classify(self, text: str) -> tuple[str, float]:
+        import math
+
+        q = self._encode([text])[0]
+        sims = (self._proto_matrix @ q).tolist()
+        route_scores: dict[str, list[float]] = {}
+        for r, sc in zip(self._proto_routes, sims):
+            route_scores.setdefault(r, []).append(float(sc))
+        agg: dict[str, float] = {}
+        for r, vals in route_scores.items():
+            vals_sorted = sorted(vals, reverse=True)
+            top1 = vals_sorted[0]
+            top2 = sum(vals_sorted[:2]) / min(2, len(vals_sorted))
+            agg[r] = 0.75 * top1 + 0.25 * top2
+        best_route = max(agg, key=lambda k: agg[k])
+        temp = 0.08
+        mx = max(agg.values())
+        exps = {k: math.exp((v - mx) / temp) for k, v in agg.items()}
+        conf = exps[best_route] / max(1e-9, sum(exps.values()))
+        return (best_route, round(float(conf), 4))
+
+
+class JuliaRouter:
+    """Zero-regex CPU turn router (gte-modernbert-base) + UI element picker (Julia-1 Mind2Web)."""
+
+    def __init__(self, model_dir: Optional[Path] = None, embed_model_dir: Optional[Path] = None) -> None:
         self.model_dir = model_dir
+        self.embed_model_dir = embed_model_dir
         self._engine: Any = None
         self._loaded = False
         self._load_error: Optional[str] = None
+        self._embed_router: Optional[EmbeddingTurnRouter] = None
+
+        if embed_model_dir:
+            try:
+                er = EmbeddingTurnRouter(embed_model_dir)
+                if er.is_loaded:
+                    self._embed_router = er
+            except Exception:
+                pass
+
         if model_dir:
             try:
                 is_dir = model_dir.is_dir()
@@ -97,7 +218,13 @@ class JuliaRouter:
 
     @property
     def is_model_loaded(self) -> bool:
-        return self._loaded and self._engine is not None
+        return (self._loaded and self._engine is not None) or (
+            self._embed_router is not None and self._embed_router.is_loaded
+        )
+
+    @property
+    def is_embed_router_loaded(self) -> bool:
+        return self._embed_router is not None and self._embed_router.is_loaded
 
     def _try_load(self, model_dir: Path) -> None:
         try:
@@ -117,23 +244,24 @@ class JuliaRouter:
         if not text:
             return ("IGNORE", 1.0)
 
-        # Pasted error logs / tracebacks / console warnings must ALWAYS go to CHAT_ONLY, never UI automation
+        # Primary zero-regex path: CPU embedding similarity router (gte-modernbert-base, 0 GB VRAM)
+        if self._embed_router is not None and self._embed_router.is_loaded:
+            try:
+                return self._embed_router.classify(text)
+            except Exception:
+                pass
+
+        # Offline / no-model fallback (used only when router_embed weights are not present, e.g. unit tests)
         if _ERROR_LOG_RE.search(text):
             return ("CHAT_ONLY", 0.96)
-
-        # Pure academic / math / physics questions ("...then find H") must go to CHAT_ONLY, not Calculator/Google
         if _ACADEMIC_SOLVE_RE.search(text) and not _EXPLICIT_PC_APP_RE.search(text):
             return ("CHAT_ONLY", 0.94)
-
-        # Hypothetical / playful chat questions ("and if i connect you to internet...")
         if _HYPOTHETICAL_CHAT_RE.match(text) and not _EXPLICIT_PC_APP_RE.search(text):
             return ("CHAT_ONLY", 0.93)
-
-        # Question-form informational queries ("how do I scroll in Excel?", "what is a WhatsApp bot?")
         if _QUESTION_CHAT_RE.match(text):
             return ("CHAT_ONLY", 0.90)
 
-        if self.is_model_loaded:
+        if self._loaded and self._engine is not None:
             try:
                 state = f"Active window: {active_app or 'Desktop'}\nUser input: {text}"
                 res = self._engine.predict(

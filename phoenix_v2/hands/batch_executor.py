@@ -371,6 +371,29 @@ class BatchExecutor:
         if m_num_scroll:
             return (True, self._do_scroll(max(-3000, min(3000, int(m_num_scroll.group(1))))))
 
+        # Deterministic browser tab shortcuts (never launch Start Menu for 'new tab' / 'close tab')
+        s_low = s.lower()
+        if re.match(r"^(?:open\s+)?(?:a\s+)?new\s+tab$", s_low):
+            return (True, self._do_hotkey("ctrl+t"))
+        if re.match(r"^close\s+(?:this\s+|the\s+|current\s+)?tab$", s_low):
+            return (True, self._do_hotkey("ctrl+w"))
+        if re.match(r"^reopen\s+(?:closed\s+)?tab$", s_low):
+            return (True, self._do_hotkey("ctrl+shift+t"))
+        if re.match(r"^(?:switch\s+to\s+)?next\s+tab$", s_low):
+            return (True, self._do_hotkey("ctrl+tab"))
+        if re.match(r"^(?:switch\s+to\s+)?(?:prev|previous)\s+tab$", s_low):
+            return (True, self._do_hotkey("ctrl+shift+tab"))
+
+        # Deterministic non-YouTube web search in default browser (avoids Playwright Chromium YouTube misfire)
+        if "youtube" not in s_low and not re.search(r"\byt\b", s_low):
+            m_ws = re.match(
+                r"^(?:google|search(?:\s+web)?)\s+(?:for\s+)?[\"']?(.+?)[\"']?(?:\s+(?:on\s+(?:google|web|browser)|in\s+(?:a\s+)?new\s+tab))*$",
+                s,
+                re.I,
+            )
+            if m_ws:
+                return (True, self._do_web_search(m_ws.group(1)))
+
         # Tier 2: Cactus Needle 3 zero-regex CPU tool calling (~220 ms, 0 VRAM)
         needle_res, needle_note = self._dispatch_via_needle(s)
         if needle_res is not None:
@@ -633,6 +656,23 @@ class BatchExecutor:
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot scroll {amount}"
         self._focus_top_non_phoenix_window_if_self_focused()
+        # Move mouse pointer into the focused window so Windows wheel events scroll that app, not Phoenix
+        try:
+            import ctypes
+            import os as _os
+
+            if _os.name == "nt":
+                user32 = ctypes.windll.user32
+                hwnd = user32.GetForegroundWindow()
+                if hwnd:
+                    rect = (ctypes.c_long * 4)()
+                    if user32.GetWindowRect(hwnd, rect):
+                        cx = (rect[0] + rect[2]) // 2
+                        cy = (rect[1] + rect[3]) // 2
+                        if cx > 0 and cy > 0:
+                            pyautogui.moveTo(cx, cy)
+        except Exception:
+            pass
         pyautogui.scroll(amount)
         return f"Scrolled {amount}"
 
