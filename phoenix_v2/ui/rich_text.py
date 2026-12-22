@@ -183,12 +183,12 @@ def _replace_frac(s: str, display: bool, dark: bool) -> str:
         den_html = _format_latex_inner(den_raw, display=False, dark=dark)
         if display:
             out.append(
-                "\x01FRAC_S\x01"
+                "\x01FRACS\x01"
                 "<table cellspacing='0' cellpadding='0' style='border-collapse:collapse;'>"
                 f"<tr><td align='center' style='border-bottom:1px solid {bar_color}; padding:0 4px 1px 4px;'>{num_html}</td></tr>"
                 f"<tr><td align='center' style='padding:1px 4px 0 4px;'>{den_html}</td></tr>"
                 "</table>"
-                "\x01FRAC_E\x01"
+                "\x01FRACE\x01"
             )
         else:
             out.append(f"({num_html})/({den_html})")
@@ -252,14 +252,14 @@ def _format_latex_inner(expr: str, *, display: bool = False, dark: bool = True) 
     s = s.replace("{", "").replace("}", "")
 
     # Keep stacked fractions on ONE horizontal row in Qt QTextDocument
-    if display and "\x01FRAC_S\x01" in s:
-        parts = re.split(r"(\x01FRAC_S\x01.*?\x01FRAC_E\x01)", s, flags=re.S)
+    if display and "\x01FRACS\x01" in s:
+        parts = re.split(r"(\x01FRACS\x01.*?\x01FRACE\x01)", s, flags=re.S)
         cells: list[str] = []
         for p in parts:
             if not p:
                 continue
-            if p.startswith("\x01FRAC_S\x01") and p.endswith("\x01FRAC_E\x01"):
-                inner_tbl = p[len("\x01FRAC_S\x01") : -len("\x01FRAC_E\x01")]
+            if p.startswith("\x01FRACS\x01") and p.endswith("\x01FRACE\x01"):
+                inner_tbl = p[len("\x01FRACS\x01") : -len("\x01FRACE\x01")]
                 cells.append(f"<td valign='middle' style='padding:0 3px;'>{inner_tbl}</td>")
             elif p.strip():
                 cells.append(f"<td valign='middle' style='white-space:nowrap;'>{p}</td>")
