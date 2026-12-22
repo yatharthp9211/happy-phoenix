@@ -709,6 +709,26 @@ class PhoenixOrchestrator:
         except Exception:
             pass
 
+        # Fast-path single-clause deterministic browser/screen commands (no LLM latency or empty-plan risk)
+        is_compound = bool(re.search(r"(?:,\s*then\b|\bthen\s+(?:open|type|click|press|scroll|search|play)\b|\band\s+(?:open|type|click|press|scroll|search|play)\b)", text, re.I))
+        is_direct_single = (not is_compound) and bool(
+            re.match(
+                r"^(?:(?:google|search(?:\s+web)?)\s+(?:for\s+)?.+"
+                r"|(?:open|click|select|tap)\s+(?:the\s+)?(?:1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(?:link|result|video|button|tab|item|heading).*"
+                r"|(?:scroll|srcoll|scrol|scoll|page\s+(?:up|down))\b.+)$",
+                text.strip(),
+                re.I,
+            )
+        )
+        if is_direct_single:
+            from phoenix_v2.brain.planner import CheckpointPlan
+            direct_plan = CheckpointPlan(steps=[text.strip()], checkpoint="DONE")
+            res = self.executor.execute_batch(goal=text, plan=direct_plan, task_id=None)
+            reply = f"Task {res.status}: {res.observation}"
+            self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": route, "session_id": session_id})
+            self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
+            return reply
+
         obs = ""
         task_id = None
         completed_steps: list[str] = []
@@ -728,6 +748,15 @@ class PhoenixOrchestrator:
                 )
             raw_plan = self._brain_call(sys_prompt, prompt, temperature=0.2, max_tokens=1024, enable_thinking=False)
             plan = parse_checkpoint_plan(raw_plan, max_steps=self.cfg.max_batch_steps)
+            # Guard against cold-start empty plans on round 0: retry once strictly before executing
+            if not plan.steps and not completed_steps:
+                retry_prompt = (
+                    f"Goal: {text}\n"
+                    "You returned no actionable steps. Output 1 to 5 numbered action steps starting with '1. ' "
+                    "(e.g., '1. search ...', '1. open ...', '1. click ...', '1. type \"...\"') followed by DONE."
+                )
+                raw_retry = self._brain_call(sys_prompt, retry_prompt, temperature=0.1, max_tokens=512, enable_thinking=False)
+                plan = parse_checkpoint_plan(raw_retry, max_steps=self.cfg.max_batch_steps)
             plan_sig = tuple(s.strip().lower() for s in plan.steps)
             if plan_sig and plan_sig == prev_plan_sig:
                 reply = f"Paused to avoid repeating the same step ({plan.steps[0]}). Latest observation: {obs[:180]}"

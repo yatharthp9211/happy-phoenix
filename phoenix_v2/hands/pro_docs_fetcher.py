@@ -44,11 +44,7 @@ def is_professional_task(goal: str) -> bool:
     t = (goal or "").strip()
     if not t:
         return False
-    if _PRO_WORK_RE.search(t):
-        return True
-    # Longer multi-clause instructions inside an app often benefit from web docs
-    words = re.findall(r"[a-z0-9]+", t.lower())
-    return len(words) >= 8
+    return bool(_PRO_WORK_RE.search(t))
 
 
 def detect_target_app(
