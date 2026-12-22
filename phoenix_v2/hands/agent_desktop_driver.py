@@ -164,16 +164,33 @@ class AgentDesktopDriver:
         """Extract all ref-bearing elements from an `agent-desktop` snapshot tree."""
         refs: list[dict[str, Any]] = []
 
+        def _first_descendant_name(node: Any) -> str:
+            if not isinstance(node, dict):
+                return ""
+            for ch in node.get("children") or []:
+                if not isinstance(ch, dict):
+                    continue
+                nm = str(ch.get("name") or "").strip()
+                if nm:
+                    return nm
+                sub = _first_descendant_name(ch)
+                if sub:
+                    return sub
+            return ""
+
         def _walk(node: Any) -> None:
             if not isinstance(node, dict):
                 return
             ref_id = node.get("ref_id")
             if ref_id:
+                nm = str(node.get("name") or "").strip()
+                if not nm:
+                    nm = _first_descendant_name(node)
                 refs.append(
                     {
                         "ref_id": str(ref_id),
                         "role": str(node.get("role") or ""),
-                        "name": str(node.get("name") or ""),
+                        "name": nm,
                         "value": str(node.get("value") or ""),
                         "description": str(node.get("description") or ""),
                         "available_actions": list(node.get("available_actions") or []),
@@ -385,15 +402,31 @@ class AgentDesktopDriver:
                     "privacy policy",
                     "terms of service",
                 )
+                heading_chrome = {
+                    "search results", "ai overview", "people also ask", "accessibility links",
+                    "page navigation", "footer links", "search modes", "web results",
+                    "videos", "related searches", "complementary results", "images",
+                }
                 def _is_chrome_link(r: dict[str, Any]) -> bool:
                     nm = " ".join(str(r.get("name", "")).lower().split()).strip()
-                    if not nm or nm in chrome_nav:
+                    if not nm or nm in chrome_nav or nm in heading_chrome:
                         return True
                     return any(sub in nm for sub in chrome_substrings)
 
                 non_chrome_hits = [r for r in role_hits if not _is_chrome_link(r)]
                 content_hits = [r for r in non_chrome_hits if len(r.get("name", "").strip()) >= 12]
-                ordered = content_hits if len(content_hits) >= idx_1based else non_chrome_hits
+                heading_hits = [
+                    r for r in pool
+                    if "heading" in r.get("role", "").lower()
+                    and len(r.get("name", "").strip()) >= 12
+                    and not _is_chrome_link(r)
+                ]
+                if len(content_hits) >= idx_1based:
+                    ordered = content_hits
+                elif len(heading_hits) >= idx_1based:
+                    ordered = heading_hits
+                else:
+                    ordered = non_chrome_hits
             elif noun == "button":
                 ordered = [r for r in pool if "button" in r.get("role", "").lower()]
             elif noun == "tab":
@@ -601,11 +634,14 @@ class AgentDesktopDriver:
                 wid = win.get("id") or win.get("window_id")
                 if not wid or "phoenix" in meta:
                     continue
-                alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True)
-                if alt.get("ok") and self.last_refs:
-                    chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
-                    if chosen is not None:
-                        break
+                for interactive_flag in ((True, False) if is_ordinal_or_screen else (True,)):
+                    alt = self.snapshot(window_id=str(wid), interactive_only=interactive_flag, compact=True)
+                    if alt.get("ok") and self.last_refs:
+                        chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                        if chosen is not None:
+                            break
+                if chosen is not None:
+                    break
 
         if not chosen:
             return None
