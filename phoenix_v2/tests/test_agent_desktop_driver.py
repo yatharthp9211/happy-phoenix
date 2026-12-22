@@ -135,6 +135,24 @@ class TestAgentDesktopDriver(unittest.TestCase):
             MirageDriver.match_text_bbox("seven", {"text": [{"string": "VE", "bbox": [0, 0, 10, 10]}]})
         )
 
+        # Win32 title-bar [menuitem] 'System' must be skipped in favor of Settings nav 'System'
+        sys_refs = [
+            {"ref_id": "@s2:e1", "role": "menuitem", "name": "System"},
+            {"ref_id": "@s2:e2", "role": "listitem", "name": "System"},
+        ]
+        picked_sys = AgentDesktopDriver._pick_best_ref("System", sys_refs)
+        self.assertIsNotNone(picked_sys)
+        assert picked_sys is not None
+        self.assertEqual(picked_sys["ref_id"], "@s2:e2")
+
+        # Compound YouTube + Notepad prompts must bypass single-intent fast-path
+        from phoenix_v2.brain.intent_router import TurnIntentRouter
+
+        router = TurnIntentRouter()
+        self.assertIsNone(
+            router.classify('play rotational motion one shot JEE on youtube, then open notepad and type "Physics"')
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

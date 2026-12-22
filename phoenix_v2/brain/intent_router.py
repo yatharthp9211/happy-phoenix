@@ -191,6 +191,22 @@ class TurnIntentRouter:
         if not raw:
             return None
         low = raw.lower()
+        # Compound multi-step commands (e.g. "play X on youtube, then open notepad and type Y")
+        # must go to the multi-step planner instead of stopping after a single fast-path action.
+        _COMPOUND_MARKERS = (
+            ", then ",
+            " then open ",
+            " then click ",
+            " then type ",
+            " then play ",
+            " then search ",
+            " then calculate ",
+            " and open ",
+            " and calculate ",
+            " after that ",
+        )
+        if any(m in low for m in _COMPOUND_MARKERS):
+            return None
         # 0.001ms keyword gate so normal chat/coding/app prompts pay zero Needle latency
         _YT_CONTEXT_KEYWORDS = (
             "search ", "play ", "find ", "watch ", "pause", "resume", "unpause",

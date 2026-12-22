@@ -53,6 +53,8 @@ class UIADriver:
                     return
                 ctype = getattr(ctrl, "ControlTypeName", "")
                 name = (getattr(ctrl, "Name", "") or "").strip()
+                if ctype == "MenuItemControl" and name.lower() == "system":
+                    return
                 if ctype in INTERACTIVE_TYPES and name:
                     rect = getattr(ctrl, "BoundingRectangle", None)
                     bbox = None

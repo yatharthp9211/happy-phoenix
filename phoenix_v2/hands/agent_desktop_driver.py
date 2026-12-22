@@ -330,7 +330,12 @@ class AgentDesktopDriver:
     ) -> Optional[dict[str, Any]]:
         if not refs:
             return None
-        pool = refs
+        # Exclude Win32 non-client title-bar "[menuitem] System" (Alt+Space window icon menu)
+        # so "click System" hits the real app navigation item (e.g. Windows Settings -> System).
+        pool = [
+            r for r in refs
+            if not (r.get("role", "").strip().lower() == "menuitem" and r.get("name", "").strip().lower() == "system")
+        ] or refs
         if editable_only:
             ed = [
                 r for r in refs
