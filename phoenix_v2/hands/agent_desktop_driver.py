@@ -242,6 +242,7 @@ class AgentDesktopDriver:
         root_ref: Optional[str] = None,
         interactive_only: bool = True,
         compact: bool = True,
+        max_depth: Optional[int] = None,
         since: Optional[str] = None,
         timeout: float = 15.0,
     ) -> dict[str, Any]:
@@ -258,6 +259,8 @@ class AgentDesktopDriver:
             args.append("-i")
         if compact:
             args.append("--compact")
+        if max_depth is not None:
+            args.extend(["--max-depth", str(int(max_depth))])
         if since:
             args.extend(["--since", since])
 
@@ -271,6 +274,54 @@ class AgentDesktopDriver:
             if tree is not None:
                 self.last_refs = self.flatten_refs(tree)
         return res
+
+    def find_elements(
+        self,
+        *,
+        role: Optional[str] = None,
+        name: Optional[str] = None,
+        window_id: Optional[str] = None,
+        visible_only: bool = True,
+        limit: int = 30,
+        timeout_ms: int = 4000,
+    ) -> list[dict[str, Any]]:
+        """Run `agent-desktop find` across full tree depth (bypasses snapshot's --max-depth 10 cap)."""
+        args = ["find"]
+        if window_id:
+            args.extend(["--window-id", str(window_id)])
+        if role:
+            args.extend(["--role", role])
+        if name:
+            args.extend(["--name", name])
+        if visible_only:
+            args.extend(["--state", "offscreen=false"])
+        args.extend(["--limit", str(limit), "--timeout-ms", str(timeout_ms)])
+        res = self._run(args, timeout=max(6.0, timeout_ms / 1000.0 + 2.0))
+        if not res.get("ok"):
+            return []
+        data = res.get("data") or {}
+        raw_items = data.get("matches") or data.get("elements") or data.get("refs") or data.get("items") or (data if isinstance(data, list) else [])
+        if not isinstance(raw_items, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            rid = it.get("ref_id") or it.get("ref")
+            if not rid:
+                continue
+            out.append(
+                {
+                    "ref_id": str(rid),
+                    "role": str(it.get("role") or role or ""),
+                    "name": str(it.get("name") or it.get("title") or "").strip(),
+                    "value": str(it.get("value") or ""),
+                    "description": str(it.get("description") or ""),
+                    "available_actions": list(it.get("available_actions") or []),
+                    "states": list(it.get("states") or []),
+                }
+            )
+        return out
 
     def click_ref(
         self,
@@ -649,12 +700,35 @@ class AgentDesktopDriver:
                 ]
                 ordered_wins = browser_wins[:1] if browser_wins else windows[:1]
 
+            m_ord_role = re.search(
+                r"\b(?:1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth)\s+"
+                r"(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(link|result|video|button|tab|heading)\b",
+                target_name or "",
+                re.I,
+            )
             for win in ordered_wins:
                 meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
                 wid = win.get("id") or win.get("window_id")
                 if not wid or "phoenix" in meta:
                     continue
-                alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True, timeout=6.0)
+                # For ordinal link/result/tab/button clicks, use `agent-desktop find` first so deep Chrome DOM
+                # links (nested 14-22 levels deep, beyond snapshot's default --max-depth 10) are found cleanly.
+                if m_ord_role:
+                    noun = m_ord_role.group(1).lower()
+                    find_role = "link" if noun in ("link", "result", "video") else noun
+                    found_refs = self.find_elements(role=find_role, window_id=str(wid), visible_only=True, limit=35)
+                    if found_refs:
+                        self.last_refs = found_refs
+                        chosen = self._pick_best_ref(target_name, found_refs, julia=julia)
+                        if chosen is not None:
+                            break
+                alt = self.snapshot(
+                    window_id=str(wid),
+                    interactive_only=True,
+                    compact=True,
+                    max_depth=24 if is_ordinal_or_screen else None,
+                    timeout=6.0,
+                )
                 if alt.get("ok") and self.last_refs:
                     chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
                     if chosen is not None:
