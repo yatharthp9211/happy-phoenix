@@ -184,6 +184,44 @@ class PhoenixOrchestrator:
         except Exception as exc:
             return f"VISION_FALLBACK_ERROR: {exc}"
 
+    def _capture_universal_screen_context(self) -> str:
+        """Capture active non-Phoenix window title + Mirage CPU OCR text (+ vision sidecar if OCR is sparse)."""
+        parts: list[str] = []
+        try:
+            _, top_title = self.agent_desktop._get_top_visible_non_phoenix_window()
+            if top_title:
+                parts.append(f"Visible window: {top_title}")
+        except Exception:
+            pass
+        ocr_text = ""
+        try:
+            ocr_text = (self.mirage.read_screen_text(max_chars=2800) or "").strip()
+        except Exception:
+            ocr_text = ""
+        if ocr_text:
+            parts.append(f"Visible screen text (OCR):\n{ocr_text}")
+        elif (not self.dry_run) and self.cfg.vision_model_path:
+            try:
+                import mss  # type: ignore
+                from PIL import Image  # type: ignore
+
+                with exclude_self_windows_during_capture():
+                    with mss.mss() as sct:
+                        raw = sct.grab(sct.monitors[1])
+                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+                    img.thumbnail((1280, 1280))
+                    buf = io.BytesIO()
+                    img.save(buf, format="PNG")
+                    vis = self.servers.vision_ground(
+                        buf.getvalue(),
+                        "Transcribe all visible text, questions, equations, and answer options on this screen clearly.",
+                    )
+                    if vis and not str(vis).startswith(("VISION_", "[OFFLINE")):
+                        parts.append(f"Visual screen reading:\n{vis}")
+            except Exception:
+                pass
+        return "\n\n".join(parts)
+
     def _sleep_consolidate(self) -> str:
         briefing = self.db.get_briefing_since(0)
         return (
@@ -531,6 +569,27 @@ class PhoenixOrchestrator:
                     reply = hit if hit else f"Could not find '{target}' on the current screen."
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
                 self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "SCREEN_ACTION", "session_id": session_id, "conf": intent.confidence})
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
+                return reply
+
+            if intent.kind == "screen_read":
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "working", "label": "Reading your screen...", "color": "blue"})
+                if self.dry_run:
+                    reply = f"[DRY_RUN] Read screen to answer: {intent.query or text}"
+                else:
+                    screen_ctx = self._capture_universal_screen_context()
+                    if not screen_ctx:
+                        reply = "I couldn't read any clear text from your current screen."
+                    else:
+                        sys_prompt = (
+                            f"You are {self.cfg.assistant_name}, {self.cfg.user_name}'s sharp local AI assistant. "
+                            "Answer the user's request directly using the captured screen content below. "
+                            "If it is a math/physics/chemistry/coding question with options (A/B/C/D), solve it carefully step-by-step and state the final option clearly."
+                        )
+                        user_prompt = f"User request: {text}\n\n{screen_ctx}"
+                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=700, enable_thinking=True)
+                self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
+                self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "SCREEN_READ", "session_id": session_id, "conf": intent.confidence})
                 self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
                 return reply
 

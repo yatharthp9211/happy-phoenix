@@ -163,6 +163,11 @@ class TurnIntentRouter:
                     return f"type_on_screen:{target}:{text}:{press_enter}"
 
                 @cactus.tool
+                def read_screen_and_answer(question: str = "") -> str:
+                    """Read, inspect, summarize, solve, or answer a question about content currently visible on the user's screen (e.g. 'what is on my screen', 'tell me the answer of the question on my screen', 'explain this error on screen'). Do NOT use for Windows notifications or unread chat messages."""
+                    return f"read_screen_and_answer:{question}"
+
+                @cactus.tool
                 def gemini_chat(action: str = "start_loop", message: str = "") -> str:
                     """Talk to Gemini in a 1-on-1 chat/QA session, send a message to Gemini, take and upload a screenshot to Gemini, or read Gemini's latest reply. action: start_loop, send, screenshot, read."""
                     return f"gemini_chat:{action}:{message}"
@@ -179,6 +184,7 @@ class TurnIntentRouter:
                         system_utility,
                         click_on_screen,
                         type_on_screen,
+                        read_screen_and_answer,
                         gemini_chat,
                     ]
                 )
@@ -239,6 +245,9 @@ class TurnIntentRouter:
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
                     elif s_name in ("click_on_screen", "type_on_screen"):
+                        calls = [s_call]
+                        conf = max(conf, self.min_confidence)
+                    elif s_name == "read_screen_and_answer" and ("screen" in low or "screeen" in low):
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
                     elif s_name in ("youtube_control", "search_youtube") and (
@@ -478,6 +487,14 @@ class TurnIntentRouter:
                 return TurnIntent(kind="screen_type", query=target, message=msg, action="enter" if enter else "", confidence=conf)
             if low.startswith(("open ", "click ", "tap ", "press ", "select ")):
                 return TurnIntent(kind="screen_click", query=target or raw, confidence=conf)
+            return None
+
+        if name == "read_screen_and_answer":
+            if "notif" in low:
+                return TurnIntent(kind="check_notifications", confidence=conf)
+            q = str(args.get("question") or "").strip(" '\" ") or raw
+            if any(k in low for k in ("screen", "screeen", "seeing", "visible", "displayed", "looking at")):
+                return TurnIntent(kind="screen_read", query=q, confidence=conf)
             return None
 
         return None
