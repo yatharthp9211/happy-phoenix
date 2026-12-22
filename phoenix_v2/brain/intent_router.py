@@ -436,7 +436,15 @@ class TurnIntentRouter:
 
         if name == "click_on_screen":
             target = str(args.get("target") or "").strip(" '\" ")
-            if target and any(k in low for k in ("click", "tap", "press", "screen", "screeen", "button")):
+            m_ord_raw = re.search(
+                r"\b((?:1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+"
+                r"(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(?:link|result|video|button|tab|item|heading))\b",
+                raw,
+                re.I,
+            )
+            if m_ord_raw:
+                target = m_ord_raw.group(1)
+            if target and any(k in low for k in ("click", "tap", "press", "open", "screen", "screeen", "button", "link", "tab")):
                 return TurnIntent(kind="screen_click", query=target, confidence=conf)
             return None
 

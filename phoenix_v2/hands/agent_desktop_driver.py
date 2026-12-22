@@ -505,6 +505,7 @@ class AgentDesktopDriver:
                 ]
             if 1 <= idx_1based <= len(ordered):
                 return ordered[idx_1based - 1]
+            return None
 
         digit_aliases = {
             "0": "zero", "zero": "0",
