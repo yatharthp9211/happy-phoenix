@@ -635,21 +635,18 @@ class AgentDesktopDriver:
                     if any(b in f"{w.get('title', '')} {w.get('app', '')}".lower() for b in ("chrome", "edge", "brave", "firefox", "google"))
                     and "phoenix" not in f"{w.get('title', '')} {w.get('app', '')}".lower()
                 ]
-                ordered_wins = browser_wins[:2] if browser_wins else windows[:1]
+                ordered_wins = browser_wins[:1] if browser_wins else windows[:1]
 
             for win in ordered_wins:
                 meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
                 wid = win.get("id") or win.get("window_id")
                 if not wid or "phoenix" in meta:
                     continue
-                for interactive_flag in ((True, False) if is_ordinal_or_screen else (True,)):
-                    alt = self.snapshot(window_id=str(wid), interactive_only=interactive_flag, compact=True)
-                    if alt.get("ok") and self.last_refs:
-                        chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
-                        if chosen is not None:
-                            break
-                if chosen is not None:
-                    break
+                alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True, timeout=6.0)
+                if alt.get("ok") and self.last_refs:
+                    chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                    if chosen is not None:
+                        break
             if not chosen:
                 sample_links = [r.get("name", "")[:35] for r in self.last_refs if "link" in r.get("role", "").lower() or "heading" in r.get("role", "").lower()][:6]
                 print(f"[AGENT_DESKTOP] miss target={target_name!r} top_z=({top_pid}, {top_title!r}) matched_wins={len(ordered_wins)} refs={len(self.last_refs)} sample={sample_links}")
