@@ -385,6 +385,9 @@ class BatchExecutor:
         if m:
             return (True, self._do_hotkey(m.group(1).strip()))
 
+        if re.match(r"^(?:read|check|verify|inspect)\s+(?:the\s+)?(?:screen|window|result|display)\b", s, re.I):
+            return (True, self._collect_observation("READ_SCREEN"))
+
         scroll_amt = self._parse_scroll_step(s)
         if scroll_amt is not None:
             return (True, self._do_scroll(scroll_amt))
@@ -426,9 +429,15 @@ class BatchExecutor:
         return f"Typed '{text}'"
 
     def _do_hotkey(self, keys: str) -> str:
+        # Strip natural-language purpose tails like 'enter to calculate' or 'CE to clear expression'
+        cleaned = re.split(r"\s+(?:to|for|in|on)\b", (keys or "").strip(), maxsplit=1, flags=re.I)[0].strip()
+        cleaned = cleaned.strip("'\" ")
+        # If it looks like a UI button label (e.g. 'CE', 'AC') rather than a keyboard key, click it
+        if cleaned.lower() in ("ce", "ac", "clear", "clear entry", "equals"):
+            return self._do_click_named(cleaned)
         if not pyautogui:
-            return f"PyAutoGUI unavailable; cannot press '{keys}'"
-        norm = keys.lower().replace(" and ", "+").replace(" ", "+")
+            return f"PyAutoGUI unavailable; cannot press '{cleaned}'"
+        norm = cleaned.lower().replace(" and ", "+").replace(" ", "+")
         parts = [p.strip() for p in norm.split("+") if p.strip()]
         if len(parts) > 1:
             pyautogui.hotkey(*parts)
