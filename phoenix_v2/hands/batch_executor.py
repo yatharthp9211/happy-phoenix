@@ -247,6 +247,20 @@ class BatchExecutor:
                     continue
                 seen_launches.add(norm_step)
 
+            # Deterministically skip unrequested Ctrl+S Save dialogs when the user never asked to save
+            if "ctrl+s" in norm_step and "save" not in (goal or "").lower():
+                out = f"Skipped unrequested save step: '{step}'"
+                executed.append({"index": idx, "step": step, "ok": True, "output": out})
+                continue
+
+            # If user asked to 'play' on YouTube but planner emitted 'search ... on youtube', upgrade to 'play'
+            if (
+                re.match(r"^(?:search|find)\s+.+\s+on\s+(?:youtube|yt)$", norm_step, re.I)
+                and re.search(r"\b(?:play|listen\s+to)\b", goal or "", re.I)
+                and not re.search(r"\bsearch\b", goal or "", re.I)
+            ):
+                step = re.sub(r"^(?:search|find)\s+", "play ", step.strip(), count=1, flags=re.I)
+
             risk, reason = classify_action_risk(step)
             if risk == RiskTier.BLOCKED:
                 self.db.log_audit("batch_executor", step, reason, RiskTier.BLOCKED.value)
