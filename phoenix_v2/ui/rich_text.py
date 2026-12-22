@@ -35,9 +35,35 @@ _SYMBOLS: tuple[tuple[str, str], ...] = (
     (r"\infty", "∞"),
     (r"\partial", "∂"),
     (r"\nabla", "∇"),
+    (r"\iiint", "∭"),
+    (r"\iint", "∬"),
+    (r"\oint", "∮"),
     (r"\int", "∫"),
     (r"\sum", "∑"),
     (r"\prod", "∏"),
+    (r"\arcsin", "arcsin "),
+    (r"\arccos", "arccos "),
+    (r"\arctan", "arctan "),
+    (r"\sinh", "sinh "),
+    (r"\cosh", "cosh "),
+    (r"\tanh", "tanh "),
+    (r"\sin", "sin "),
+    (r"\cos", "cos "),
+    (r"\tan", "tan "),
+    (r"\cot", "cot "),
+    (r"\sec", "sec "),
+    (r"\csc", "csc "),
+    (r"\ln", "ln "),
+    (r"\log", "log "),
+    (r"\exp", "exp "),
+    (r"\lim", "lim "),
+    (r"\max", "max "),
+    (r"\min", "min "),
+    (r"\det", "det "),
+    (r"\perp", "⊥"),
+    (r"\parallel", "∥"),
+    (r"\angle", "∠"),
+    (r"\sim", "∼"),
     (r"\degree", "°"),
     (r"\circ", "°"),
     (r"\Delta", "Δ"),
@@ -157,10 +183,12 @@ def _replace_frac(s: str, display: bool, dark: bool) -> str:
         den_html = _format_latex_inner(den_raw, display=False, dark=dark)
         if display:
             out.append(
-                "<table style='display:inline-table; vertical-align:middle; border-collapse:collapse; margin:0 3px;'>"
+                "\x01FRAC_S\x01"
+                "<table cellspacing='0' cellpadding='0' style='border-collapse:collapse;'>"
                 f"<tr><td align='center' style='border-bottom:1px solid {bar_color}; padding:0 4px 1px 4px;'>{num_html}</td></tr>"
                 f"<tr><td align='center' style='padding:1px 4px 0 4px;'>{den_html}</td></tr>"
                 "</table>"
+                "\x01FRAC_E\x01"
             )
         else:
             out.append(f"({num_html})/({den_html})")
@@ -172,15 +200,16 @@ def _format_latex_inner(expr: str, *, display: bool = False, dark: bool = True) 
     """Convert a LaTeX math expression (already HTML-escaped) into Qt RichText HTML."""
     s = expr.strip()
 
-    # \boxed{...} -> amber highlight frame
+    # \boxed{...} -> Qt-compatible amber highlight table
+    box_bg = "#1c1917" if dark else "#fef3c7"
     s = _replace_macro_1(
         s,
         r"\boxed",
         lambda inner: (
-            "<span style='border:1.5px solid #f59e0b; background:rgba(245,158,11,0.12); "
-            "border-radius:6px; padding:4px 8px; display:inline-block;'>"
+            f"<table align='center' cellspacing='0' cellpadding='4' style='border:1.5px solid #f59e0b; background:{box_bg};'>"
+            "<tr><td align='center' valign='middle' style='padding:4px 10px;'>"
             + _format_latex_inner(inner, display=display, dark=dark)
-            + "</span>"
+            + "</td></tr></table>"
         ),
     )
 
@@ -211,16 +240,30 @@ def _format_latex_inner(expr: str, *, display: bool = False, dark: bool = True) 
     for cmd, repl in _SYMBOLS:
         s = s.replace(cmd, repl)
 
-    # Superscripts: ^{...} and ^x
+    # Superscripts: ^{...} and ^x (including Greek/Unicode like ^π, ^∞)
     s = _replace_macro_1(s, "^", lambda inner: f"<sup>{_format_latex_inner(inner, display=False, dark=dark)}</sup>")
-    s = re.sub(r"\^([A-Za-z0-9°+\-])", r"<sup>\1</sup>", s)
+    s = re.sub(r"\^([^\s<>&{}()\[\],.;=])", r"<sup>\1</sup>", s)
 
-    # Subscripts: _{...} and _x
+    # Subscripts: _{...} and _x (including Greek/Unicode like _θ, _0)
     s = _replace_macro_1(s, "_", lambda inner: f"<sub>{_format_latex_inner(inner, display=False, dark=dark)}</sub>")
-    s = re.sub(r"_([A-Za-z0-9])", r"<sub>\1</sub>", s)
+    s = re.sub(r"_([^\s<>&{}()\[\],.;=])", r"<sub>\1</sub>", s)
 
     # Clean leftover lone braces
     s = s.replace("{", "").replace("}", "")
+
+    # Keep stacked fractions on ONE horizontal row in Qt QTextDocument
+    if display and "\x01FRAC_S\x01" in s:
+        parts = re.split(r"(\x01FRAC_S\x01.*?\x01FRAC_E\x01)", s, flags=re.S)
+        cells: list[str] = []
+        for p in parts:
+            if not p:
+                continue
+            if p.startswith("\x01FRAC_S\x01") and p.endswith("\x01FRAC_E\x01"):
+                inner_tbl = p[len("\x01FRAC_S\x01") : -len("\x01FRAC_E\x01")]
+                cells.append(f"<td valign='middle' style='padding:0 3px;'>{inner_tbl}</td>")
+            elif p.strip():
+                cells.append(f"<td valign='middle' style='white-space:nowrap;'>{p}</td>")
+        s = "<table align='center' cellspacing='0' cellpadding='0'><tr>" + "".join(cells) + "</tr></table>"
     return s
 
 
