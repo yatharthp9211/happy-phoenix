@@ -18,7 +18,11 @@ $pyProcs = Get-CimInstance Win32_Process | Where-Object {
 }
 foreach ($p in $pyProcs) {
     Write-Host "  Killing Phoenix PID $($p.ProcessId)..." -ForegroundColor DarkYellow
-    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    try {
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
+    } catch {
+        Write-Host "  WARNING: Could not stop PID $($p.ProcessId) (likely running as Admin — re-run without -NoAdmin or close its window)." -ForegroundColor Red
+    }
 }
 
 # 2. Stop llama-server processes unless -KeepServers is specified (fast UI/code reload)
@@ -57,7 +61,7 @@ $ModeFlag = switch ($Mode) {
 $env:HF_HUB_OFFLINE = "1"
 Write-Host "[PHOENIX] Launching Phoenix v2 ($ModeFlag)..." -ForegroundColor Green
 
-$ArgList = @("-m", "phoenix_v2.main", $ModeFlag)
+$ArgList = @("-u", "-m", "phoenix_v2.main", $ModeFlag)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator
 )

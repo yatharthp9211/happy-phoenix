@@ -64,14 +64,20 @@ class AgentDesktopDriver:
 
     @staticmethod
     def _locate_binary() -> Optional[str]:
-        for name in ("agent-desktop", "agent-desktop.exe", "agent-desktop.cmd"):
+        # Prefer the native Rust executable directly over .cmd shims so timeouts never orphan child pipes on Windows.
+        tools_dir = ROOT_DIR / "tools" / "agent-desktop"
+        native_cands = [
+            tools_dir / "node_modules" / "agent-desktop" / "bin" / "agent-desktop-win32-x64.exe",
+            tools_dir / "agent-desktop.exe",
+        ]
+        for cand in native_cands:
+            if cand.exists():
+                return str(cand)
+        for name in ("agent-desktop.exe", "agent-desktop", "agent-desktop.cmd"):
             found = shutil.which(name)
             if found:
                 return found
-        # Bundled local copy under phoenix_v2/tools/agent-desktop/ (works outside npm global PATH)
-        tools_dir = ROOT_DIR / "tools" / "agent-desktop"
         for cand in (
-            tools_dir / "agent-desktop.exe",
             tools_dir / "agent-desktop.cmd",
             tools_dir / "node_modules" / ".bin" / "agent-desktop.cmd",
         ):
@@ -81,8 +87,9 @@ class AgentDesktopDriver:
             appdata = os.environ.get("APPDATA", "")
             if appdata:
                 for cand in (
-                    Path(appdata) / "npm" / "agent-desktop.cmd",
+                    Path(appdata) / "npm" / "node_modules" / "agent-desktop" / "bin" / "agent-desktop-win32-x64.exe",
                     Path(appdata) / "npm" / "agent-desktop.exe",
+                    Path(appdata) / "npm" / "agent-desktop.cmd",
                 ):
                     if cand.exists():
                         return str(cand)
@@ -128,21 +135,39 @@ class AgentDesktopDriver:
         cmd.extend(args)
 
         creationflags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        is_batch_shim = os.name == "nt" and str(self._binary).lower().endswith((".cmd", ".bat"))
+        proc: Optional[subprocess.Popen[str]] = None
         try:
-            proc = subprocess.run(
-                cmd,
-                input=stdin_text,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                env=self._build_env(),
-                creationflags=creationflags,
-            )
-            raw_out = (proc.stdout or "").strip()
+            if is_batch_shim:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=self._build_env(),
+                    creationflags=creationflags,
+                )
+                stdout_s, stderr_s = proc.communicate(input=stdin_text, timeout=timeout)
+                rc = proc.returncode
+            else:
+                res = subprocess.run(
+                    cmd,
+                    input=stdin_text,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    env=self._build_env(),
+                    creationflags=creationflags,
+                )
+                stdout_s, stderr_s, rc = res.stdout, res.stderr, res.returncode
+            raw_out = (stdout_s or "").strip()
             if not raw_out:
-                err_txt = (proc.stderr or "").strip() or f"exit code {proc.returncode}"
+                err_txt = (stderr_s or "").strip() or f"exit code {rc}"
                 return {"ok": False, "error": {"code": "EMPTY_OUTPUT", "message": err_txt}}
             # Handle any leading notice lines before the JSON envelope
             json_start = raw_out.find("{")
@@ -153,6 +178,27 @@ class AgentDesktopDriver:
                 return parsed
             return {"ok": False, "error": {"code": "INVALID_JSON", "message": raw_out[:200]}}
         except subprocess.TimeoutExpired:
+            if proc is not None:
+                try:
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=3.0,
+                            creationflags=creationflags,
+                        )
+                except Exception:
+                    pass
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                try:
+                    proc.communicate(timeout=1.0)
+                except Exception:
+                    pass
+            self._debug_log(f"TIMEOUT cmd={args[:3]} timeout={timeout}s")
             return {"ok": False, "error": {"code": "TIMEOUT", "message": f"agent-desktop timed out after {timeout}s"}}
         except Exception as exc:
             return {"ok": False, "error": {"code": "EXEC_ERROR", "message": str(exc)}}

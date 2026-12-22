@@ -512,12 +512,15 @@ class PhoenixOrchestrator:
                 else:
                     el_type = (intent.action or "").strip().lower()
                     ordinal = int(intent.value) if int(intent.value or 0) > 0 else 0
-                    is_ord_click = (ordinal > 0) or bool(el_type)
+                    ord_idx, ord_noun = self.agent_desktop._extract_ordinal_and_role(
+                        target, ordinal=ordinal, element_type=el_type
+                    )
+                    is_ord_click = (ord_idx > 0) or bool(ord_noun)
                     hit = (
                         self.agent_desktop.find_and_click(
                             target,
-                            ordinal=ordinal,
-                            element_type=el_type,
+                            ordinal=ord_idx,
+                            element_type=ord_noun,
                             julia=self.julia,
                         )
                         if self.agent_desktop.available
@@ -1127,6 +1130,7 @@ def main() -> None:
             )
             return
 
+    print("[PHOENIX] Booting brain, notification watcher, and watchdog...", flush=True)
     if orch.cfg.llama_server_path and orch.cfg.brain_model_path:
         orch.servers.start_brain()
     orch.notifs.start()
@@ -1135,6 +1139,7 @@ def main() -> None:
     if args.gemini_loop:
         print(orch.gemini.run_qa_loop(orch, max_turns=args.gemini_turns))
     elif args.ui:
+        print("[PHOENIX] All systems healthy — launching Dynamic Island UI.", flush=True)
         from phoenix_v2.ui.island_bridge import launch_island_ui
         launch_island_ui(orch.bus, orch.db, cfg=orch.cfg)
     else:
