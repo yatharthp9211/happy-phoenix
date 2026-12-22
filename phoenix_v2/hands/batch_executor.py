@@ -135,6 +135,7 @@ class BatchExecutor:
         self.youtube = youtube
         self.agent_desktop = agent_desktop
         self._last_opened_app: Optional[str] = None
+        self._last_opened_ts: float = 0.0
         self.vision_fn = vision_fn
         self.notif_read_fn = notif_read_fn
         self.mirage_read_fn = mirage_read_fn
@@ -342,9 +343,11 @@ class BatchExecutor:
             if sp_res.ok and sp_res.pack_name == "local_installed_apps":
                 m_open = re.match(r"^(?:open+|launch|start)\s+(?:app\s+)?(.+)$", s, re.I)
                 if m_open:
-                    self._last_opened_app = m_open.group(1).strip()
+                    self._last_opened_app = re.sub(r"\s+app$", "", m_open.group(1).strip(), flags=re.I)
+                    self._last_opened_ts = time.time()
                 if not self.dry_run:
                     time.sleep(1.0)
+                    self._focus_last_opened_app_if_needed()
             return (sp_res.ok, sp_res.output)
         if self.dry_run:
             return (True, f"[DRY_RUN] Executed: {s}")
@@ -405,22 +408,68 @@ class BatchExecutor:
         match = difflib.get_close_matches(raw_app.strip().lower(), known_apps, n=1, cutoff=0.72)
         return self._do_launch_app(match[0] if match else raw_app.strip())
 
+    def _focus_last_opened_app_if_needed(self) -> None:
+        """Ensure a freshly launched app window has foreground focus before typing into it."""
+        if self.dry_run or not self._last_opened_app or (time.time() - self._last_opened_ts) > 5.0:
+            return
+        want = self._last_opened_app.strip().lower()
+        if not want:
+            return
+        try:
+            fg_title = (self.uia.get_foreground_title() or "").lower()
+            if want in fg_title:
+                return
+            import ctypes
+            import os as _os
+
+            if _os.name != "nt":
+                return
+            user32 = ctypes.windll.user32
+            found = ctypes.c_void_p(0)
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            def _cb(hwnd, _lp):
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                ln = user32.GetWindowTextLengthW(hwnd)
+                if ln <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(ln + 1)
+                user32.GetWindowTextW(hwnd, buf, ln + 1)
+                t = buf.value.strip().lower()
+                if want in t and "phoenix" not in t:
+                    found.value = hwnd
+                    return False
+                return True
+
+            user32.EnumWindows(_cb, 0)
+            if found.value:
+                if user32.IsIconic(found.value):
+                    user32.ShowWindow(found.value, 9)
+                user32.SetForegroundWindow(found.value)
+                time.sleep(0.15)
+        except Exception:
+            pass
+
     def _do_launch_app(self, app_name: str) -> str:
-        self._last_opened_app = app_name.strip()
+        self._last_opened_app = re.sub(r"\s+app$", "", app_name.strip(), flags=re.I)
+        self._last_opened_ts = time.time()
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot launch {app_name}"
         pyautogui.press("win")
         time.sleep(0.35)
-        pyautogui.write(app_name, interval=0.02)
+        pyautogui.write(self._last_opened_app, interval=0.02)
         time.sleep(0.35)
         pyautogui.press("enter")
         if not self.dry_run:
             time.sleep(1.0)
-        return f"Launched '{app_name}' via Start Menu"
+            self._focus_last_opened_app_if_needed()
+        return f"Launched '{self._last_opened_app}' via Start Menu"
 
     def _do_type(self, text: str, press_enter: bool) -> str:
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot type '{text}'"
+        self._focus_last_opened_app_if_needed()
         pyautogui.write(text, interval=0.02)
         if press_enter:
             time.sleep(0.08)
