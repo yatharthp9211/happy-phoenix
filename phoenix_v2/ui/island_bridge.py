@@ -81,6 +81,7 @@ if HAS_PYQT6:
     from PyQt6.QtGui import (  # type: ignore
         QBrush,
         QColor,
+        QCursor,
         QLinearGradient,
         QPainter,
         QPainterPath,
@@ -149,10 +150,13 @@ def create_island_window(
                 p.drawRoundedRect(QRectF(x, y, 3.0, h), 1.5, 1.5)
 
     class DynamicIslandV2(QWidget):
+        DOCKED_W = 58
+        DOCKED_H = 56
         COLLAPSED_W = 390
         COLLAPSED_H = 56
         EXPANDED_W = 540
         EXPANDED_H = 420
+        EDGE_SNAP_MARGIN = 60
 
         def __init__(self) -> None:
             super().__init__()
@@ -163,12 +167,18 @@ def create_island_window(
             )
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self._expanded = False
+            self._view_mode = "docked"  # "docked" (edge peek) | "pill" (minimized) | "expanded"
+            self._dock_side: Optional[str] = "right"  # "right" | "left" | None (free-floating)
             self._collapsed_for_task = False
             self._mood = "idle"
             self._anim: Optional[QPropertyAnimation] = None
             self._drag_offset: Optional[QPoint] = None
             self._custom_center_x: Optional[int] = None
             self._custom_top_y: Optional[int] = None
+            self._hover_collapse_timer = QTimer(self)
+            self._hover_collapse_timer.setSingleShot(True)
+            self._hover_collapse_timer.setInterval(450)
+            self._hover_collapse_timer.timeout.connect(self._maybe_dock_after_leave)
             self._main_window: Any = None
             self._current_session_id: Optional[str] = None
             self._has_initiated_chat = False
@@ -203,22 +213,25 @@ def create_island_window(
                 QTimer.singleShot(450, self._seed_demo)
 
         def _build_ui(self) -> None:
-            root = QVBoxLayout(self)
-            root.setContentsMargins(10, 4, 10, 4)
-            root.setSpacing(6)
+            self._root_layout = QVBoxLayout(self)
+            self._root_layout.setContentsMargins(10, 4, 10, 4)
+            self._root_layout.setSpacing(6)
+            root = self._root_layout
 
             # --- Minimal Top Pill Bar (ONLY necessary buttons) ---
             top_bar = QWidget()
             top_bar.setFixedHeight(48)
             top_bar.setCursor(Qt.CursorShape.OpenHandCursor)
-            top = QHBoxLayout(top_bar)
-            top.setContentsMargins(2, 0, 2, 0)
-            top.setSpacing(6)
+            self._top_layout = QHBoxLayout(top_bar)
+            self._top_layout.setContentsMargins(2, 0, 2, 0)
+            self._top_layout.setSpacing(6)
+            top = self._top_layout
 
             self.mascot = PhoenixRigWidget(size=34)
             self.mascot.poked.connect(self._on_mascot_poked)
 
-            title_col = QVBoxLayout()
+            self._title_widget = QWidget()
+            title_col = QVBoxLayout(self._title_widget)
             title_col.setContentsMargins(0, 0, 0, 0)
             title_col.setSpacing(0)
             self.title_lbl = QLabel("PHOENIX")
@@ -271,12 +284,20 @@ def create_island_window(
             self.btn_stop.clicked.connect(self._on_stop)
 
             top.addWidget(self.mascot)
-            top.addLayout(title_col, 1)
+            top.addWidget(self._title_widget, 1)
             top.addWidget(self.eq)
             top.addWidget(self.btn_home)
             top.addWidget(self.btn_new)
             top.addWidget(self.btn_toggle)
             top.addWidget(self.btn_stop)
+            self._pill_widgets = [
+                self._title_widget,
+                self.eq,
+                self.btn_home,
+                self.btn_new,
+                self.btn_toggle,
+                self.btn_stop,
+            ]
             root.addWidget(top_bar)
 
             # --- Expanded Body (ONLY Chat & Approvals) ---
@@ -559,16 +580,16 @@ def create_island_window(
             )
 
         def _collapse_for_task(self) -> None:
-            """Collapse the Island to its minimal pill while executing PC tasks so it never blocks or gets clicked."""
+            """Collapse the Island to its edge-peek / minimal pill while executing PC tasks so it never blocks or gets clicked."""
             if self._expanded:
                 self._collapsed_for_task = True
-                self._animate_expand(False)
+                self._set_view_mode("docked" if self._dock_side else "pill", animate=True)
 
         def _restore_after_task(self) -> None:
             """Expand the Island back automatically once the task finishes or is stopped."""
             if self._collapsed_for_task:
                 self._collapsed_for_task = False
-                self._animate_expand(True)
+                self._set_view_mode("expanded", animate=True)
 
         def _on_stop(self) -> None:
             self._busy = False
@@ -623,10 +644,30 @@ def create_island_window(
             bus.emit(EventType.APPROVAL_DECISION, {"id": aid, "decision": decision, "edited_content": edited}, source="island")
             QTimer.singleShot(120, self._refresh_approvals_ui)
 
-        # --- Dragging & Morph Animation ---
+        # --- Hover Edge-Peek, Dragging & Morph Animation ---
+        def enterEvent(self, ev: Any) -> None:
+            self._hover_collapse_timer.stop()
+            if self._view_mode == "docked" and self._drag_offset is None:
+                self._mark_interaction()
+                self._set_view_mode("pill", animate=True)
+            super().enterEvent(ev)
+
+        def leaveEvent(self, ev: Any) -> None:
+            if self._view_mode == "pill" and self._dock_side and self._drag_offset is None:
+                self._hover_collapse_timer.start()
+            super().leaveEvent(ev)
+
+        def _maybe_dock_after_leave(self) -> None:
+            if self._view_mode != "pill" or self._expanded or self._drag_offset is not None or not self._dock_side:
+                return
+            if self.frameGeometry().contains(QCursor.pos()):
+                return
+            self._set_view_mode("docked", animate=True)
+
         def mousePressEvent(self, ev: Any) -> None:
             if ev.button() == Qt.MouseButton.LeftButton:
                 self._mark_interaction()
+                self._hover_collapse_timer.stop()
                 self._drag_offset = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
                 ev.accept()
@@ -643,6 +684,18 @@ def create_island_window(
             if ev.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
                 self._drag_offset = None
                 self.setCursor(Qt.CursorShape.ArrowCursor)
+                screen = QApplication.primaryScreen().availableGeometry()
+                geo = self.frameGeometry()
+                if geo.right() >= screen.x() + screen.width() - self.EDGE_SNAP_MARGIN:
+                    self._dock_side = "right"
+                    self._custom_center_x = None
+                    self._custom_top_y = geo.y()
+                elif geo.left() <= screen.x() + self.EDGE_SNAP_MARGIN:
+                    self._dock_side = "left"
+                    self._custom_center_x = None
+                    self._custom_top_y = geo.y()
+                else:
+                    self._dock_side = None
                 ev.accept()
 
         def mouseDoubleClickEvent(self, ev: Any) -> None:
@@ -669,57 +722,139 @@ def create_island_window(
             if idx == 1:
                 self._refresh_approvals_ui()
 
-        def _target_rect(self, expanded: bool) -> QRect:
-            screen = QApplication.primaryScreen().availableGeometry()
-            w = self.EXPANDED_W if expanded else self.COLLAPSED_W
-            h = self.EXPANDED_H if expanded else self.COLLAPSED_H
-            if self._custom_center_x is None and self._custom_top_y is None:
-                # Default anchor: bottom-right edge of the screen (expands upward & leftward)
-                x = screen.x() + screen.width() - w - 10
-                y = screen.y() + screen.height() - h - 10
+        def _apply_mode_chrome(self, mode: str) -> None:
+            is_docked = (mode == "docked")
+            is_expanded = (mode == "expanded")
+            for w in self._pill_widgets:
+                w.setVisible(not is_docked)
+            self.body.setVisible(is_expanded)
+            self.btn_toggle.setText("Hide" if is_expanded else "Open")
+            if is_docked:
+                self._root_layout.setContentsMargins(8, 4, 6, 4)
+                self._top_layout.setContentsMargins(2, 0, 2, 0)
             else:
-                cx = self._custom_center_x if self._custom_center_x is not None else (screen.x() + screen.width() - w // 2 - 10)
-                y = self._custom_top_y if self._custom_top_y is not None else (screen.y() + screen.height() - h - 10)
-                x = cx - w // 2
+                self._root_layout.setContentsMargins(10, 4, 10, 4)
+                self._top_layout.setContentsMargins(2, 0, 2, 0)
+
+        def _target_rect(self, mode_or_expanded: Any) -> QRect:
+            if isinstance(mode_or_expanded, bool):
+                mode = "expanded" if mode_or_expanded else ("docked" if self._dock_side else "pill")
+            else:
+                mode = str(mode_or_expanded)
+            screen = QApplication.primaryScreen().availableGeometry()
+            if mode == "docked":
+                w, h = self.DOCKED_W, self.DOCKED_H
+            elif mode == "expanded":
+                w, h = self.EXPANDED_W, self.EXPANDED_H
+            else:
+                w, h = self.COLLAPSED_W, self.COLLAPSED_H
+
+            if self._dock_side == "right":
+                x = screen.x() + screen.width() - w
+                if mode == "expanded":
+                    x -= 10
+                    y = (self._custom_top_y if self._custom_top_y is not None else (screen.y() + screen.height() - self.DOCKED_H - 18)) - (h - self.DOCKED_H)
+                else:
+                    y = self._custom_top_y if self._custom_top_y is not None else (screen.y() + screen.height() - h - 18)
+                y = max(screen.y() + 6, min(y, screen.y() + screen.height() - h - 6))
+                return QRect(x, y, w, h)
+            if self._dock_side == "left":
+                x = screen.x() + (10 if mode == "expanded" else 0)
+                if mode == "expanded":
+                    y = (self._custom_top_y if self._custom_top_y is not None else (screen.y() + screen.height() - self.DOCKED_H - 18)) - (h - self.DOCKED_H)
+                else:
+                    y = self._custom_top_y if self._custom_top_y is not None else (screen.y() + screen.height() - h - 18)
+                y = max(screen.y() + 6, min(y, screen.y() + screen.height() - h - 6))
+                return QRect(x, y, w, h)
+
+            cx = self._custom_center_x if self._custom_center_x is not None else (screen.x() + screen.width() - w // 2 - 10)
+            y = self._custom_top_y if self._custom_top_y is not None else (screen.y() + screen.height() - h - 10)
+            x = cx - w // 2
             x = max(screen.x() + 6, min(x, screen.x() + screen.width() - w - 6))
             y = max(screen.y() + 6, min(y, screen.y() + screen.height() - h - 6))
             return QRect(x, y, w, h)
 
         def _snap_geometry(self, expanded: bool) -> None:
+            mode = "expanded" if expanded else ("docked" if self._dock_side else "pill")
+            self._view_mode = mode
             self._expanded = expanded
-            self.body.setVisible(expanded)
-            self.btn_toggle.setText("Hide" if expanded else "Open")
-            rect = self._target_rect(expanded)
+            self._apply_mode_chrome(mode)
+            rect = self._target_rect(mode)
             self.setMinimumSize(0, 0)
             self.setMaximumSize(16777215, 16777215)
             self.setGeometry(rect)
-            if not expanded:
-                self.setFixedSize(self.COLLAPSED_W, self.COLLAPSED_H)
+            self.update()
 
-        def _animate_expand(self, expanded: bool) -> None:
-            if expanded == self._expanded:
+        def _set_view_mode(self, mode: str, animate: bool = True) -> None:
+            if mode == self._view_mode:
                 return
-            self._expanded = expanded
-            self.btn_toggle.setText("Hide" if expanded else "Open")
+            prev_mode = self._view_mode
+            self._view_mode = mode
+            self._expanded = (mode == "expanded")
+            self._hover_collapse_timer.stop()
             self.setMinimumSize(0, 0)
             self.setMaximumSize(16777215, 16777215)
-            self.body.setVisible(expanded)
-            if expanded and not self._has_initiated_chat:
+
+            if mode == "expanded" and not self._has_initiated_chat:
                 self._render_starter_view()
 
-            target = self._target_rect(expanded)
+            # Hide extra widgets BEFORE shrinking to docked so Qt's layout minimumSize never blocks the animation.
+            if mode == "docked" or not animate:
+                self._apply_mode_chrome(mode)
+            else:
+                self.btn_toggle.setText("Hide" if self._expanded else "Open")
+                if mode == "pill":
+                    self.body.setVisible(False)
+
+            target = self._target_rect(mode)
+            if not animate:
+                self.setGeometry(target)
+                self.update()
+                return
+
+            if self._anim is not None:
+                try:
+                    self._anim.stop()
+                except RuntimeError:
+                    pass
             anim = QPropertyAnimation(self, b"geometry")
-            anim.setDuration(240)
+            anim.setDuration(170 if "docked" in (prev_mode, mode) else 240)
             anim.setStartValue(self.geometry())
             anim.setEndValue(target)
-            anim.setEasingCurve(QEasingCurve.Type.OutBack if expanded else QEasingCurve.Type.OutCubic)
+            anim.setEasingCurve(QEasingCurve.Type.OutBack if mode == "expanded" else QEasingCurve.Type.OutCubic)
+            if mode != "docked":
+                anim.finished.connect(lambda m=mode: self._finish_mode_transition(m))
+            else:
+                anim.finished.connect(self.update)
             self._anim = anim
             anim.start()
+            self.update()
+
+        def _finish_mode_transition(self, expected_mode: str) -> None:
+            if self._view_mode == expected_mode:
+                self._apply_mode_chrome(expected_mode)
+                self.update()
+                if (
+                    expected_mode == "pill"
+                    and self._dock_side
+                    and self._drag_offset is None
+                    and not self.frameGeometry().contains(QCursor.pos())
+                ):
+                    self._hover_collapse_timer.start()
+
+        def _animate_expand(self, expanded: bool) -> None:
+            target_mode = "expanded" if expanded else "pill"
+            self._set_view_mode(target_mode, animate=True)
 
         def paintEvent(self, _ev: Any) -> None:
             p = QPainter(self)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            r = self.rect().adjusted(2, 2, -2, -2)
+            if self._view_mode == "docked" and self._dock_side == "right":
+                r = self.rect().adjusted(2, 2, 26, -2)
+            elif self._view_mode == "docked" and self._dock_side == "left":
+                r = self.rect().adjusted(-26, 2, -2, -2)
+            else:
+                r = self.rect().adjusted(2, 2, -2, -2)
             rad = 20 if self._expanded else 26
             path = QPainterPath()
             path.addRoundedRect(QRectF(r), rad, rad)

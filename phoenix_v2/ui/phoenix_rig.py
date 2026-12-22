@@ -349,6 +349,8 @@ if HAS_PYQT6:
             self._spawn_particles(10)
             quip = random.choice(self._target.quips)
             self.poked.emit(quip)
+            if _ev is not None:
+                _ev.accept()
 
         def _spawn_particles(self, count: int) -> None:
             cx, cy = self.width() / 2.0, self.height() / 2.0
