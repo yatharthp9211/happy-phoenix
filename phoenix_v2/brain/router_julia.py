@@ -64,6 +64,11 @@ _ACADEMIC_SOLVE_RE = re.compile(
     r"\b(?:pendulum|pendulem|projectile|kinematics|thermodynamics|electrostatics|capacitance|inductance|quadratic|polynomial|matrix|matrices|determinant|stoichiometry|molarity|enthalpy|entropy)\b)",
     re.I,
 )
+_HYPOTHETICAL_CHAT_RE = re.compile(
+    r"^\s*(?:and\s+|but\s+|so\s+)?(?:what\s+if\b|if\s+(?:i|you|we|someone)\b|"
+    r"suppose\s+(?:i|you|we)\b|imagine\s+(?:if|you|we)\b|would\s+you\b|could\s+you\s+ever\b)",
+    re.I,
+)
 _EXPLICIT_PC_APP_RE = re.compile(
     r"\b(open|launch|close|click|whatsapp|youtube|yt|spotify|chrome|notepad|vscode|vs\s+code|gemini|volume|brightness|battery|screenshot|lock\s+pc|notif|unread|send\s+(?:a\s+)?(?:msg|message|text)|dm\b|reply\s+to)\b",
     re.I,
@@ -116,6 +121,10 @@ class JuliaRouter:
         # Pure academic / math / physics questions ("...then find H") must go to CHAT_ONLY, not Calculator/Google
         if _ACADEMIC_SOLVE_RE.search(text) and not _EXPLICIT_PC_APP_RE.search(text):
             return ("CHAT_ONLY", 0.94)
+
+        # Hypothetical / playful chat questions ("and if i connect you to internet...")
+        if _HYPOTHETICAL_CHAT_RE.match(text) and not _EXPLICIT_PC_APP_RE.search(text):
+            return ("CHAT_ONLY", 0.93)
 
         # Question-form informational queries ("how do I scroll in Excel?", "what is a WhatsApp bot?")
         if _QUESTION_CHAT_RE.match(text):
