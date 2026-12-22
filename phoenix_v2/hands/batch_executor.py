@@ -513,16 +513,89 @@ class BatchExecutor:
         except Exception:
             pass
 
-    def _focus_top_non_phoenix_window_if_self_focused(self) -> None:
-        """If Phoenix's Dynamic Island still owns focus, focus the top visible user window behind it."""
+    def _find_visible_user_window_and_point(self) -> tuple[int, Optional[tuple[int, int]]]:
+        """Return (hwnd, (px, py)) of the actual visible non-Phoenix app window in front of the user."""
+        try:
+            import ctypes
+            import os as _os
+            from ctypes import wintypes
+
+            if _os.name != "nt":
+                return (0, None)
+            user32 = ctypes.windll.user32
+            my_pid = _os.getpid()
+            skip_titles = {"program manager", "windows input experience", "microsoft text input application"}
+
+            def _is_valid_app_hwnd(hwnd: int) -> bool:
+                if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                    return False
+                # Skip topmost overlays (Dynamic Islands, FPS HUDs, mini-players), tool/transparent/noactivate windows
+                ex_style = user32.GetWindowLongW(hwnd, -20)
+                if ex_style & (0x00000008 | 0x00000020 | 0x00000080 | 0x08000000):
+                    return False
+                pid = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if int(pid.value) == my_pid:
+                    return False
+                ln = user32.GetWindowTextLengthW(hwnd)
+                if ln <= 0:
+                    return False
+                buf = ctypes.create_unicode_buffer(ln + 1)
+                user32.GetWindowTextW(hwnd, buf, ln + 1)
+                t = buf.value.strip().lower()
+                if not t or "phoenix" in t or t in skip_titles:
+                    return False
+                rect = (ctypes.c_long * 4)()
+                if not user32.GetWindowRect(hwnd, rect) or (rect[2] - rect[0]) < 300 or (rect[3] - rect[1]) < 200:
+                    return False
+                return True
+
+            # 1. Visual Z-order probe via WindowFromPoint at screen center / left-center / right-center
+            sw = int(user32.GetSystemMetrics(0) or 1920)
+            sh = int(user32.GetSystemMetrics(1) or 1080)
+            for px, py in ((sw // 2, sh // 2), (sw // 3, sh // 2), (sw * 2 // 3, sh // 2), (sw // 2, sh // 3)):
+                pt = wintypes.POINT(int(px), int(py))
+                hit = user32.WindowFromPoint(pt)
+                root = user32.GetAncestor(hit, 2) if hit else 0  # GA_ROOT = 2
+                if _is_valid_app_hwnd(root):
+                    return (int(root), (int(px), int(py)))
+
+            # 2. Fallback: EnumWindows in Z-order skipping topmost overlays and cloaked UWP windows
+            found = ctypes.c_void_p(0)
+            dwmapi = getattr(ctypes.windll, "dwmapi", None)
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            def _cb(hwnd, _lp):
+                if not _is_valid_app_hwnd(int(hwnd)):
+                    return True
+                if dwmapi is not None:
+                    cloaked = ctypes.c_int(0)
+                    if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                        if cloaked.value != 0:
+                            return True
+                found.value = hwnd
+                return False
+
+            user32.EnumWindows(_cb, 0)
+            if found.value:
+                rect = (ctypes.c_long * 4)()
+                if user32.GetWindowRect(found.value, rect):
+                    return (int(found.value), ((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2))
+                return (int(found.value), None)
+        except Exception:
+            pass
+        return (0, None)
+
+    def _focus_top_non_phoenix_window_if_self_focused(self) -> tuple[int, Optional[tuple[int, int]]]:
+        """If Phoenix's Dynamic Island still owns focus, focus the visible user window behind it."""
         if self.dry_run:
-            return
+            return (0, None)
         try:
             import ctypes
             import os as _os
 
             if _os.name != "nt":
-                return
+                return (0, None)
             user32 = ctypes.windll.user32
             fg_hwnd = user32.GetForegroundWindow()
             my_pid = _os.getpid()
@@ -535,46 +608,15 @@ class BatchExecutor:
             if not is_self:
                 fg_title = (self.uia.get_foreground_title() or "").lower()
                 if "phoenix" not in fg_title:
-                    return
-            found = ctypes.c_void_p(0)
-            dwmapi = getattr(ctypes.windll, "dwmapi", None)
-
-            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-            def _cb(hwnd, _lp):
-                if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
-                    return True
-                ex_style = user32.GetWindowLongW(hwnd, -20)
-                if ex_style & (0x00000020 | 0x00000080 | 0x08000000):
-                    return True
-                if dwmapi is not None:
-                    cloaked = ctypes.c_int(0)
-                    if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
-                        if cloaked.value != 0:
-                            return True
-                pid = ctypes.c_ulong(0)
-                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if int(pid.value) == my_pid:
-                    return True
-                ln = user32.GetWindowTextLengthW(hwnd)
-                if ln <= 0:
-                    return True
-                buf = ctypes.create_unicode_buffer(ln + 1)
-                user32.GetWindowTextW(hwnd, buf, ln + 1)
-                t = buf.value.strip().lower()
-                if not t or "phoenix" in t or t in ("program manager", "windows input experience", "microsoft text input application"):
-                    return True
-                rect = (ctypes.c_long * 4)()
-                if not user32.GetWindowRect(hwnd, rect) or (rect[2] - rect[0]) < 300 or (rect[3] - rect[1]) < 200:
-                    return True
-                found.value = hwnd
-                return False
-
-            user32.EnumWindows(_cb, 0)
-            if found.value:
-                user32.SetForegroundWindow(found.value)
+                    return (int(fg_hwnd or 0), None)
+            target_hwnd, target_pt = self._find_visible_user_window_and_point()
+            if target_hwnd:
+                user32.SetForegroundWindow(target_hwnd)
                 time.sleep(0.14)
+                return (target_hwnd, target_pt)
         except Exception:
             pass
+        return (0, None)
 
     def _do_launch_app(self, app_name: str) -> str:
         self._last_opened_app = re.sub(r"\s+app$", "", app_name.strip(), flags=re.I)
@@ -696,22 +738,25 @@ class BatchExecutor:
     def _do_scroll(self, amount: int) -> str:
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot scroll {amount}"
-        self._focus_top_non_phoenix_window_if_self_focused()
-        # Move mouse pointer into the focused window so Windows wheel events scroll that app, not Phoenix
+        target_hwnd, target_pt = self._focus_top_non_phoenix_window_if_self_focused()
+        # Always verify cursor lands on the actual visible user app window (never Phoenix or a topmost media pill)
         try:
             import ctypes
             import os as _os
 
             if _os.name == "nt":
                 user32 = ctypes.windll.user32
-                hwnd = user32.GetForegroundWindow()
-                if hwnd:
+                if target_pt is None:
+                    _, target_pt = self._find_visible_user_window_and_point()
+                if target_pt is not None and target_pt[0] > 0 and target_pt[1] > 0:
+                    user32.SetCursorPos(int(target_pt[0]), int(target_pt[1]))
+                    time.sleep(0.08)
+                elif target_hwnd:
                     rect = (ctypes.c_long * 4)()
-                    if user32.GetWindowRect(hwnd, rect):
+                    if user32.GetWindowRect(target_hwnd, rect):
                         cx = (rect[0] + rect[2]) // 2
                         cy = (rect[1] + rect[3]) // 2
                         if cx > 0 and cy > 0:
-                            # Use Win32 SetCursorPos directly in GetWindowRect coordinate space (DPI-safe)
                             user32.SetCursorPos(int(cx), int(cy))
                             time.sleep(0.08)
         except Exception:
