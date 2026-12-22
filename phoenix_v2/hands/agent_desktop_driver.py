@@ -464,6 +464,65 @@ class AgentDesktopDriver:
                 best = r
         return best if best_score >= 0.5 else (sub_hits[0] if sub_hits else None)
 
+    @staticmethod
+    def _get_top_visible_non_phoenix_window() -> tuple[Optional[int], str]:
+        """Return (pid, title) of the topmost visible non-Phoenix application window in Windows Z-order."""
+        try:
+            import ctypes
+            import os as _os
+
+            if _os.name != "nt":
+                return (None, "")
+            user32 = ctypes.windll.user32
+            found_pid = ctypes.c_ulong(0)
+            found_title: list[str] = []
+            skip_titles = (
+                "program manager",
+                "windows input experience",
+                "microsoft text input application",
+                "settings",  # only skipped if cloaked; handled via rect/cloak check below
+            )
+            dwmapi = getattr(ctypes.windll, "dwmapi", None)
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            def _cb(hwnd, _lp):
+                if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                    return True
+                # Skip DWM-cloaked UWP windows (hidden on another desktop or suspended)
+                if dwmapi is not None:
+                    cloaked = ctypes.c_int(0)
+                    if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                        if cloaked.value != 0:
+                            return True
+                ln = user32.GetWindowTextLengthW(hwnd)
+                if ln <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(ln + 1)
+                user32.GetWindowTextW(hwnd, buf, ln + 1)
+                title = buf.value.strip()
+                t_low = title.lower()
+                if not title or "phoenix" in t_low or t_low in skip_titles[:3]:
+                    return True
+                rect = (ctypes.c_long * 4)()
+                if not user32.GetWindowRect(hwnd, rect):
+                    return True
+                w, h = rect[2] - rect[0], rect[3] - rect[1]
+                # Skip tiny overlays/pills (e.g. Dynamic Island media bar, FPS HUDs)
+                if w < 300 or h < 200:
+                    return True
+                pid = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                found_pid.value = pid.value
+                found_title.append(title)
+                return False
+
+            user32.EnumWindows(_cb, 0)
+            if found_title:
+                return (int(found_pid.value) or None, found_title[0])
+        except Exception:
+            pass
+        return (None, "")
+
     def find_and_click(
         self,
         target_name: str,
@@ -509,9 +568,35 @@ class AgentDesktopDriver:
             if snap.get("ok") and self.last_refs and not is_self_phoenix:
                 chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
 
-        # If the focused window was Phoenix itself or didn't contain target, scan top non-Phoenix windows
+        # If the focused window was Phoenix itself (or didn't contain target), prefer the exact
+        # topmost visible non-Phoenix window in Windows Z-order so we never click hidden background apps.
         if chosen is None and app is None:
-            for win in self.list_windows()[:5]:
+            windows = self.list_windows()
+            top_pid, top_title = self._get_top_visible_non_phoenix_window()
+            ordered_wins: list[dict[str, Any]] = []
+            if top_pid or top_title:
+                top_low = top_title.lower()
+                for win in windows:
+                    w_title = str(win.get("title") or win.get("name") or "").lower()
+                    w_pid = win.get("pid") or win.get("process_id")
+                    if (top_low and (top_low in w_title or w_title in top_low) and w_title) or (
+                        top_pid and w_pid and int(w_pid) == top_pid
+                    ):
+                        ordered_wins.append(win)
+            # For ordinal/on-screen requests, stay strictly on the visible top window behind Phoenix
+            is_ordinal_or_screen = bool(
+                re.search(r"\b(1st|2nd|3rd|4th|5th|first|second|third|on\s+my\s+screen)\b", target_name or "", re.I)
+            )
+            if not is_ordinal_or_screen:
+                seen_ids = {w.get("id") or w.get("window_id") for w in ordered_wins}
+                for win in windows[:5]:
+                    wid = win.get("id") or win.get("window_id")
+                    if wid not in seen_ids:
+                        ordered_wins.append(win)
+            elif not ordered_wins:
+                ordered_wins = windows[:1]
+
+            for win in ordered_wins:
                 meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
                 wid = win.get("id") or win.get("window_id")
                 if not wid or "phoenix" in meta:
