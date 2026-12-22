@@ -711,28 +711,75 @@ class BatchExecutor:
         return max(-3000, min(3000, direction * mag))
 
     def _do_web_search(self, query: str) -> str:
-        """Open a web search in the user's real default browser (avoids Playwright Chromium reCAPTCHA)."""
+        """Open a single web search tab in the active browser (preferring Chrome if visible, else default browser)."""
         clean = " ".join((query or "").split()).strip(" '\" ")
         for _ in range(2):
+            low_c = clean.lower()
+            for head in (
+                "a new tab in the browser ",
+                "new tab in the browser ",
+                "in a new tab ",
+                "in new tab ",
+                "on a new tab ",
+                "on new tab ",
+            ):
+                if low_c.startswith(head):
+                    clean = clean[len(head) :].strip(" '\" ")
+                    low_c = clean.lower()
             for tail in (
                 " in a new tab",
                 " in new tab",
                 " on a new tab",
                 " on new tab",
+                " in the browser",
                 " on google",
                 " on web",
                 " on browser",
                 " in google",
             ):
-                if clean.lower().endswith(tail):
+                if low_c.endswith(tail):
                     clean = clean[: -len(tail)].strip(" '\" ")
+                    low_c = clean.lower()
         if not clean:
             return "Please provide a search query."
         url = "https://" + "www.google.com/search?q=" + quote_plus(clean)
         if self.dry_run:
             return f"[DRY_RUN] Opened web search for '{clean}'"
+        # Prefer opening a new tab inside the user's active Chrome window instead of spawning Edge
+        try:
+            import ctypes
+            import os as _os
+            import shutil as _shutil
+            import subprocess as _subprocess
+
+            if _os.name == "nt":
+                hwnd, _ = self._find_visible_user_window_and_point()
+                win_title = ""
+                if hwnd:
+                    user32 = ctypes.windll.user32
+                    ln = user32.GetWindowTextLengthW(hwnd)
+                    if ln > 0:
+                        buf = ctypes.create_unicode_buffer(ln + 1)
+                        user32.GetWindowTextW(hwnd, buf, ln + 1)
+                        win_title = buf.value.lower()
+                if "chrome" in win_title:
+                    chrome_exe = _shutil.which("chrome")
+                    if not chrome_exe:
+                        for cand in (
+                            Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                            Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+                            Path(_os.environ.get("LOCALAPPDATA", "")) / r"Google\Chrome\Application\chrome.exe",
+                        ):
+                            if cand.is_file():
+                                chrome_exe = str(cand)
+                                break
+                    if chrome_exe:
+                        _subprocess.Popen([chrome_exe, url])
+                        return f"Opened Google search for \"{clean}\" in a new Chrome tab."
+        except Exception:
+            pass
         import webbrowser
-        webbrowser.open(url)
+        webbrowser.open_new_tab(url)
         return f"Opened Google search for \"{clean}\" in your default browser."
 
     def _do_scroll(self, amount: int) -> str:

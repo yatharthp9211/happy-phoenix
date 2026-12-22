@@ -85,7 +85,7 @@ def build_planner_system_prompt(cfg: PhoenixConfig) -> str:
         "   - `READ_NOTIFICATIONS` (to fetch live Windows notifications)\n"
         "   - `DONE` (when the user's goal is completely satisfied)\n"
         "5. Never guess unseen message contents or unseen buttons—emit a checkpoint instead.\n"
-        "6. For opening apps use the clean name (`open calculator`, not `open calculator app`). For Calculator / arithmetic, type the whole expression in ONE step (e.g., `type \"7*19\" and press enter`)—never press Enter after each individual digit or operator, and never add descriptive tails to `press` steps (use `press enter`, not `press enter to calculate`).\n"
+        "6. For opening apps use the clean name (`open calculator`, not `open calculator app`). For web searches (even 'in a new tab'), emit ONE single step `search <exact query>`—NEVER emit separate `open browser`, `open chrome`, `press ctrl+t`, or `type` steps around it. For Calculator / arithmetic, type the whole expression in ONE step (e.g., `type \"7*19\" and press enter`)—never press Enter after each individual digit or operator, and never add descriptive tails to `press` steps (use `press enter`, not `press enter to calculate`).\n"
         "7. No JSON, no markdown code blocks, no explanations."
     )
 
