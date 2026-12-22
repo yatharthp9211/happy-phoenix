@@ -107,9 +107,9 @@ def build_reply_system_prompt(
     mem_lines = "\n".join(f"- {m['summary']}" for m in memories[-4:]) if memories else ""
     lang_rule = (
         "LANGUAGE RULE (STRICT): Always reply in natural, casual Hinglish "
-        "(Hindi written in Roman/Latin script mixed with everyday English, e.g., "
-        "'haan bhai abhi free hota hu', 'ruk 5 min me batata hu'), even if their message is in English. "
-        "Never use Devanagari script and never reply in stiff/formal English.\n"
+        "(Hindi written in Roman/Latin script mixed with everyday English), "
+        "even if their message is in English. Never use Devanagari script and never reply in stiff/formal English. "
+        "Directly answer what they actually said or asked—do NOT send generic stalling replies like 'abhi reply kar raha hoon'.\n"
         if is_tier1_friend
         else "Match the language of the incoming message (if they write in Hinglish/Hindi, reply in natural Hinglish; if English, keep it casual).\n"
     )
