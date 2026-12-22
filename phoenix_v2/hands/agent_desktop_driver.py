@@ -39,7 +39,11 @@ def _is_windows_admin() -> bool:
 
 def _default_state_home() -> Path:
     suffix = "agent_desktop_home_admin" if _is_windows_admin() else "agent_desktop_home"
-    return DATA_DIR / suffix
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            return Path(local_app) / "phoenix_v2" / suffix
+    return Path.home() / ".phoenix_v2" / suffix
 
 
 class AgentDesktopDriver:
