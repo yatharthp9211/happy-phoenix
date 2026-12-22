@@ -153,6 +153,41 @@ class TestAgentDesktopDriver(unittest.TestCase):
             router.classify('play rotational motion one shot JEE on youtube, then open notepad and type "Physics"')
         )
 
+    def test_ordinal_link_and_new_tab_search(self) -> None:
+        from phoenix_v2.hands.batch_executor import BatchExecutor
+
+        # Google Search snapshot: nav chrome links + real organic search result links
+        google_refs = [
+            {"ref_id": "@g:e1", "role": "link", "name": "Skip to main content"},
+            {"ref_id": "@g:e2", "role": "link", "name": "Images"},
+            {"ref_id": "@g:e3", "role": "link", "name": "Sign in"},
+            {"ref_id": "@g:e4", "role": "link", "name": "Quantum Computing - Wikipedia"},
+            {"ref_id": "@g:e5", "role": "link", "name": "What Is Quantum Computing? | IBM"},
+            {"ref_id": "@g:e6", "role": "link", "name": "Quantum computing explained - MIT"},
+            {"ref_id": "@g:e7", "role": "tabitem", "name": "Google Search"},
+            {"ref_id": "@g:e8", "role": "tabitem", "name": "YouTube"},
+        ]
+        picked_2nd = AgentDesktopDriver._pick_best_ref("open the 2nd link on my screen", google_refs)
+        self.assertIsNotNone(picked_2nd)
+        assert picked_2nd is not None
+        self.assertEqual(picked_2nd["ref_id"], "@g:e5")
+
+        picked_1st_res = AgentDesktopDriver._pick_best_ref("first result", google_refs)
+        self.assertIsNotNone(picked_1st_res)
+        assert picked_1st_res is not None
+        self.assertEqual(picked_1st_res["ref_id"], "@g:e4")
+
+        picked_2nd_tab = AgentDesktopDriver._pick_best_ref("2nd tab", google_refs)
+        self.assertIsNotNone(picked_2nd_tab)
+        assert picked_2nd_tab is not None
+        self.assertEqual(picked_2nd_tab["ref_id"], "@g:e8")
+
+        # _do_web_search strips trailing "in a new tab" / "on google"
+        ex = BatchExecutor.__new__(BatchExecutor)
+        ex.dry_run = True
+        out = ex._do_web_search("quantum computing on google in a new tab")
+        self.assertEqual(out, "[DRY_RUN] Opened web search for 'quantum computing'")
+
 
 if __name__ == "__main__":
     unittest.main()

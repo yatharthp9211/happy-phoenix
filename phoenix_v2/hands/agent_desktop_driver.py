@@ -349,6 +349,59 @@ class AgentDesktopDriver:
         if not t_low:
             return pool[0] if editable_only and pool else None
 
+        # 0. Ordinal role-based selection ("2nd link", "first result", "3rd tab", "open the 2nd link on my screen")
+        ordinal_map = {
+            "1st": 1, "first": 1, "2nd": 2, "second": 2, "3rd": 3, "third": 3,
+            "4th": 4, "fourth": 4, "5th": 5, "fifth": 5, "6th": 6, "sixth": 6,
+            "7th": 7, "seventh": 7, "8th": 8, "eighth": 8, "9th": 9, "ninth": 9,
+            "10th": 10, "tenth": 10,
+        }
+        m_ord = re.search(
+            r"\b(1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+"
+            r"(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(link|result|video|button|tab|item|heading|input|box)\b",
+            t_low,
+        )
+        if m_ord:
+            idx_1based = ordinal_map[m_ord.group(1)]
+            noun = m_ord.group(2)
+            if noun in ("link", "result", "video"):
+                role_hits = [r for r in pool if "link" in r.get("role", "").lower()]
+                chrome_nav = {
+                    "skip to main content", "accessibility help", "accessibility feedback",
+                    "google", "google home", "sign in", "gmail", "images", "videos",
+                    "shopping", "news", "all", "more", "tools", "settings", "ai mode",
+                    "short videos", "forums", "web", "books", "flights", "finance",
+                    "maps", "about", "privacy", "terms", "help", "send feedback",
+                    "search settings", "dark theme", "change to english",
+                }
+                content_hits = [
+                    r for r in role_hits
+                    if len(r.get("name", "").strip()) >= 12
+                    and r.get("name", "").strip().lower() not in chrome_nav
+                ]
+                ordered = content_hits if len(content_hits) >= idx_1based else role_hits
+            elif noun == "button":
+                ordered = [r for r in pool if "button" in r.get("role", "").lower()]
+            elif noun == "tab":
+                ordered = [
+                    r for r in pool
+                    if "tab" in r.get("role", "").lower() and "table" not in r.get("role", "").lower()
+                ]
+            elif noun == "heading":
+                ordered = [r for r in pool if "heading" in r.get("role", "").lower()]
+            elif noun in ("input", "box"):
+                ordered = [
+                    r for r in pool
+                    if any(k in r.get("role", "").lower() for k in ("edit", "text", "input", "search", "combo"))
+                ]
+            else:
+                ordered = [
+                    r for r in pool
+                    if any(k in r.get("role", "").lower() for k in ("item", "link"))
+                ]
+            if 1 <= idx_1based <= len(ordered):
+                return ordered[idx_1based - 1]
+
         digit_aliases = {
             "0": "zero", "zero": "0",
             "1": "one", "one": "1",
@@ -435,7 +488,11 @@ class AgentDesktopDriver:
 
         if chosen is None:
             snap = self.snapshot(app=app, interactive_only=True, compact=True)
-            if snap.get("ok") and self.last_refs:
+            snap_data = snap.get("data") if isinstance(snap.get("data"), dict) else {}
+            snap_app = str(snap_data.get("app", "")).lower()
+            snap_root = str((snap_data.get("tree") or {}).get("name", "")).lower() if isinstance(snap_data.get("tree"), dict) else ""
+            is_self_phoenix = (app is None) and ("phoenix" in snap_app or "phoenix" in snap_root)
+            if snap.get("ok") and self.last_refs and not is_self_phoenix:
                 chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
 
         # If the focused window was Phoenix itself or didn't contain target, scan top non-Phoenix windows

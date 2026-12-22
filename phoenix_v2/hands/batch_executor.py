@@ -382,13 +382,22 @@ class BatchExecutor:
             press_enter = bool(re.search(r"(?:press\s+(?:enter|return)|and\s+enter)\b", s, re.I))
             return (True, self._do_type(m.group(1), press_enter))
 
-        m = re.match(r"^(?:google|search(?:\s+web)?)\s+(?:for\s+)?[\"']?(.+?)[\"']?(?:\s+on\s+(?:google|web|browser))?$", s, re.I)
+        m = re.match(r"^(?:google|search(?:\s+web)?)\s+(?:for\s+)?[\"']?(.+?)[\"']?(?:\s+(?:on\s+(?:google|web|browser)|in\s+(?:a\s+)?new\s+tab))*$", s, re.I)
         if m:
             return (True, self._do_web_search(m.group(1)))
 
         m = re.match(r"^(?:surf|browse|go to|open)\s+((?:https?://)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,12}(?:/\S*)?)$", s, re.I)
         if m:
             return (True, self.browser.navigate(m.group(1)))
+
+        # Ordinal on-screen link/result/tab/button open -> click via AgentDesktopDriver (never app launch)
+        m = re.match(
+            r"^(?:open|click|select|tap)\s+(?:the\s+)?((?:1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:search\s+|google\s+|web\s+|browser\s+|suggested\s+)?(?:link|result|video|button|tab|item|heading).*)$",
+            s,
+            re.I,
+        )
+        if m:
+            return (True, self._do_click_named(m.group(1).strip()))
 
         m = re.search(r"\(\s*press\s+([a-z0-9 +_-]+?)\s*\)$", s, re.I)
         if m:
@@ -465,6 +474,44 @@ class BatchExecutor:
         except Exception:
             pass
 
+    def _focus_top_non_phoenix_window_if_self_focused(self) -> None:
+        """If Phoenix's Dynamic Island still owns focus, focus the top visible user window behind it."""
+        if self.dry_run:
+            return
+        try:
+            fg_title = (self.uia.get_foreground_title() or "").lower()
+            if "phoenix" not in fg_title:
+                return
+            import ctypes
+            import os as _os
+
+            if _os.name != "nt":
+                return
+            user32 = ctypes.windll.user32
+            found = ctypes.c_void_p(0)
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            def _cb(hwnd, _lp):
+                if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                    return True
+                ln = user32.GetWindowTextLengthW(hwnd)
+                if ln <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(ln + 1)
+                user32.GetWindowTextW(hwnd, buf, ln + 1)
+                t = buf.value.strip().lower()
+                if not t or "phoenix" in t or t in ("program manager", "windows input experience"):
+                    return True
+                found.value = hwnd
+                return False
+
+            user32.EnumWindows(_cb, 0)
+            if found.value:
+                user32.SetForegroundWindow(found.value)
+                time.sleep(0.12)
+        except Exception:
+            pass
+
     def _do_launch_app(self, app_name: str) -> str:
         self._last_opened_app = re.sub(r"\s+app$", "", app_name.strip(), flags=re.I)
         self._last_opened_ts = time.time()
@@ -484,6 +531,7 @@ class BatchExecutor:
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot type '{text}'"
         self._focus_last_opened_app_if_needed()
+        self._focus_top_non_phoenix_window_if_self_focused()
         pyautogui.write(text, interval=0.02)
         if press_enter:
             time.sleep(0.08)
@@ -500,6 +548,8 @@ class BatchExecutor:
             return self._do_click_named(cleaned)
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot press '{cleaned}'"
+        self._focus_last_opened_app_if_needed()
+        self._focus_top_non_phoenix_window_if_self_focused()
         norm = cleaned.lower().replace(" and ", "+").replace(" ", "+")
         parts = [p.strip() for p in norm.split("+") if p.strip()]
         if len(parts) > 1:
@@ -557,9 +607,19 @@ class BatchExecutor:
     def _do_web_search(self, query: str) -> str:
         """Open a web search in the user's real default browser (avoids Playwright Chromium reCAPTCHA)."""
         clean = " ".join((query or "").split()).strip(" '\" ")
-        for tail in (" on google", " on web", " on browser", " in google"):
-            if clean.lower().endswith(tail):
-                clean = clean[: -len(tail)].strip(" '\" ")
+        for _ in range(2):
+            for tail in (
+                " in a new tab",
+                " in new tab",
+                " on a new tab",
+                " on new tab",
+                " on google",
+                " on web",
+                " on browser",
+                " in google",
+            ):
+                if clean.lower().endswith(tail):
+                    clean = clean[: -len(tail)].strip(" '\" ")
         if not clean:
             return "Please provide a search query."
         url = "https://" + "www.google.com/search?q=" + quote_plus(clean)
@@ -572,13 +632,19 @@ class BatchExecutor:
     def _do_scroll(self, amount: int) -> str:
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot scroll {amount}"
+        self._focus_top_non_phoenix_window_if_self_focused()
         pyautogui.scroll(amount)
         return f"Scrolled {amount}"
 
     def _do_click_named(self, target: str) -> str:
         if self.agent_desktop and getattr(self.agent_desktop, "available", False):
+            recent_hint = (
+                self._last_opened_app
+                if (time.time() - getattr(self, "_last_opened_ts", 0.0)) <= 15.0
+                else ""
+            )
             try:
-                res = self.agent_desktop.find_and_click(target, app_hint=self._last_opened_app, julia=self.julia)
+                res = self.agent_desktop.find_and_click(target, app_hint=recent_hint, julia=self.julia)
             except TypeError:
                 res = self.agent_desktop.find_and_click(target, julia=self.julia)
             if isinstance(res, tuple):
