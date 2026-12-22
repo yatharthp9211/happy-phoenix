@@ -134,6 +134,7 @@ class BatchExecutor:
         self.browser = browser
         self.youtube = youtube
         self.agent_desktop = agent_desktop
+        self._last_opened_app: Optional[str] = None
         self.vision_fn = vision_fn
         self.notif_read_fn = notif_read_fn
         self.mirage_read_fn = mirage_read_fn
@@ -338,6 +339,12 @@ class BatchExecutor:
         # Tier 1: Deterministic Skill Pack Registry (0 VRAM, ~10 ms)
         sp_res = self.skill_packs.dispatch(s, {"browser": self.browser, "youtube": self.youtube, "dry_run": self.dry_run})
         if sp_res.handled:
+            if sp_res.ok and sp_res.pack_name == "local_installed_apps":
+                m_open = re.match(r"^(?:open+|launch|start)\s+(?:app\s+)?(.+)$", s, re.I)
+                if m_open:
+                    self._last_opened_app = m_open.group(1).strip()
+                if not self.dry_run:
+                    time.sleep(1.0)
             return (sp_res.ok, sp_res.output)
         if self.dry_run:
             return (True, f"[DRY_RUN] Executed: {s}")
@@ -396,6 +403,7 @@ class BatchExecutor:
         return self._do_launch_app(match[0] if match else raw_app.strip())
 
     def _do_launch_app(self, app_name: str) -> str:
+        self._last_opened_app = app_name.strip()
         if not pyautogui:
             return f"PyAutoGUI unavailable; cannot launch {app_name}"
         pyautogui.press("win")
@@ -403,6 +411,8 @@ class BatchExecutor:
         pyautogui.write(app_name, interval=0.02)
         time.sleep(0.35)
         pyautogui.press("enter")
+        if not self.dry_run:
+            time.sleep(1.0)
         return f"Launched '{app_name}' via Start Menu"
 
     def _do_type(self, text: str, press_enter: bool) -> str:
@@ -495,7 +505,10 @@ class BatchExecutor:
 
     def _do_click_named(self, target: str) -> str:
         if self.agent_desktop and getattr(self.agent_desktop, "available", False):
-            res = self.agent_desktop.find_and_click(target, julia=self.julia)
+            try:
+                res = self.agent_desktop.find_and_click(target, app_hint=self._last_opened_app, julia=self.julia)
+            except TypeError:
+                res = self.agent_desktop.find_and_click(target, julia=self.julia)
             if isinstance(res, tuple):
                 ok, msg = res
                 if ok and msg:

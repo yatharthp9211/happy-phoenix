@@ -135,10 +135,14 @@ class MirageDriver:
             if not s or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
                 continue
             low = " ".join(s.lower().split())
+            if len(want) >= 4 and len(low) <= 2:
+                continue
             if want == low:
                 ratio = 1.0
-            elif want in low or low in want:
+            elif len(want) >= 3 and want in low:
                 ratio = 0.88
+            elif len(low) >= 3 and low in want and (len(low) / max(1, len(want))) >= 0.6:
+                ratio = 0.84
             else:
                 ratio = difflib.SequenceMatcher(None, want, low).ratio()
             if ratio >= min_ratio and (best is None or ratio > best[2]):

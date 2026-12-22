@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -339,11 +340,30 @@ class AgentDesktopDriver:
         if not t_low:
             return pool[0] if editable_only and pool else None
 
+        digit_aliases = {
+            "0": "zero", "zero": "0",
+            "1": "one", "one": "1",
+            "2": "two", "two": "2",
+            "3": "three", "three": "3",
+            "4": "four", "four": "4",
+            "5": "five", "five": "5",
+            "6": "six", "six": "6",
+            "7": "seven", "seven": "7",
+            "8": "eight", "eight": "8",
+            "9": "nine", "nine": "9",
+        }
+        t_forms = {t_low}
+        if t_low in digit_aliases:
+            t_forms.add(digit_aliases[t_low])
+
         # 1. Exact or substring name match
         for r in pool:
-            if r.get("name", "").strip().lower() == t_low:
+            if r.get("name", "").strip().lower() in t_forms:
                 return r
-        sub_hits = [r for r in pool if t_low in r.get("name", "").strip().lower()]
+        sub_hits = [
+            r for r in pool
+            if any(tf in r.get("name", "").strip().lower() for tf in t_forms if len(tf) >= 2)
+        ]
         if len(sub_hits) == 1:
             return sub_hits[0]
 
@@ -373,6 +393,7 @@ class AgentDesktopDriver:
         target_name: str,
         *,
         app: Optional[str] = None,
+        app_hint: Optional[str] = None,
         julia: Any = None,
     ) -> Optional[str]:
         """Snapshot the active/target window, pick the best `@snap:eN` ref, and click headlessly."""
@@ -383,16 +404,37 @@ class AgentDesktopDriver:
             return None
 
         chosen: Optional[dict[str, Any]] = None
-        snap = self.snapshot(app=app, interactive_only=True, compact=True)
-        if snap.get("ok") and self.last_refs:
-            chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+        hint_low = (app_hint or "").strip().lower()
+
+        # If we just launched a specific app (e.g., Calculator), target its window first
+        if hint_low and app is None:
+            for attempt in range(2):
+                for win in self.list_windows():
+                    meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
+                    wid = win.get("id") or win.get("window_id")
+                    if not wid or "phoenix" in meta:
+                        continue
+                    if hint_low in meta:
+                        alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True)
+                        if alt.get("ok") and self.last_refs:
+                            chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
+                            if chosen is not None:
+                                break
+                if chosen is not None or attempt == 1:
+                    break
+                time.sleep(0.7)
+
+        if chosen is None:
+            snap = self.snapshot(app=app, interactive_only=True, compact=True)
+            if snap.get("ok") and self.last_refs:
+                chosen = self._pick_best_ref(target_name, self.last_refs, julia=julia)
 
         # If the focused window was Phoenix itself or didn't contain target, scan top non-Phoenix windows
         if chosen is None and app is None:
-            for win in self.list_windows()[:4]:
-                title = str(win.get("title") or win.get("name") or "")
+            for win in self.list_windows()[:5]:
+                meta = f"{win.get('title', '')} {win.get('name', '')} {win.get('app', '')}".lower()
                 wid = win.get("id") or win.get("window_id")
-                if not wid or "phoenix" in title.lower():
+                if not wid or "phoenix" in meta:
                     continue
                 alt = self.snapshot(window_id=str(wid), interactive_only=True, compact=True)
                 if alt.get("ok") and self.last_refs:

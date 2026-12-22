@@ -104,11 +104,13 @@ class TestAgentDesktopDriver(unittest.TestCase):
 
     def test_batch_executor_click_named_handles_str_and_none(self) -> None:
         from phoenix_v2.hands.batch_executor import BatchExecutor
+        from phoenix_v2.hands.mirage_driver import MirageDriver
 
         ex = BatchExecutor.__new__(BatchExecutor)
         ex.julia = mock.MagicMock()
         ex.uia = mock.MagicMock()
         ex.uia.snapshot_elements.return_value = []
+        ex._last_opened_app = "calculator"
         ex.vision_fn = lambda target: f"vision:{target}"
 
         hit_drv = mock.MagicMock()
@@ -122,6 +124,16 @@ class TestAgentDesktopDriver(unittest.TestCase):
         miss_drv.find_and_click.return_value = None
         ex.agent_desktop = miss_drv
         self.assertEqual(ex._do_click_named("seven"), "vision:seven")
+
+        # Digit-word aliasing: "7" matches "Seven" and Mirage rejects 2-char "VE" for "seven"
+        refs = AgentDesktopDriver.flatten_refs(_SAMPLE_SNAPSHOT["data"]["tree"])
+        picked = AgentDesktopDriver._pick_best_ref("7", refs)
+        self.assertIsNotNone(picked)
+        assert picked is not None
+        self.assertEqual(picked["name"], "Seven")
+        self.assertIsNone(
+            MirageDriver.match_text_bbox("seven", {"text": [{"string": "VE", "bbox": [0, 0, 10, 10]}]})
+        )
 
 
 if __name__ == "__main__":
