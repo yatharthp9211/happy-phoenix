@@ -74,6 +74,7 @@ _FAST_KEYWORDS = (
     "input box",
     "click ",
     "tap ",
+    "press ",
     "type ",
     "write ",
 )
@@ -153,7 +154,7 @@ class TurnIntentRouter:
 
                 @cactus.tool
                 def click_on_screen(target: str, element_type: str = "", ordinal: int = 0) -> str:
-                    """Click or tap any visible button, link, result, tab, icon label, or text on screen. Set element_type (link, result, tab, button, video, heading) and 1-based ordinal (1, 2, 3...) when the user asks for an Nth item like '2nd link' or '1st tab'."""
+                    """Click, tap, or press any visible button, link, result, tab, icon label, or text on screen. Put ONLY the visible label in target (e.g. 'sdd-riper', not the full sentence). Set element_type (link, result, tab, button, video, heading) and 1-based ordinal (1, 2, 3...) when the user asks for an Nth item like '2nd link' or '1st tab'."""
                     return f"click_on_screen:{target}:{element_type}:{ordinal}"
 
                 @cactus.tool
@@ -441,8 +442,13 @@ class TurnIntentRouter:
                 ordinal = int(args.get("ordinal") or 0)
             except (TypeError, ValueError):
                 ordinal = 0
-            if not el_type and ordinal == 0 and len(target.split()) <= 1:
-                # Preserve full user phrase if Needle shortened target to a bare word like '2nd'
+            _BARE_ORDINALS = {
+                "1st", "first", "top", "2nd", "second", "3rd", "third",
+                "4th", "fourth", "5th", "fifth", "6th", "sixth",
+                "7th", "seventh", "8th", "eighth", "9th", "ninth", "10th", "tenth", "last",
+            }
+            if not el_type and ordinal == 0 and (not target or target.lower() in _BARE_ORDINALS):
+                # Preserve full user phrase ONLY if Needle shortened an ordinal request to a bare ordinal like '2nd'
                 target = raw
             if (target or (ordinal > 0 and el_type)) and any(
                 k in low for k in ("click", "tap", "press", "open", "screen", "screeen", "button", "link", "tab", "result")
@@ -468,8 +474,8 @@ class TurnIntentRouter:
             )
             if any(k in low for k in ("type", "write", "textbox", "text box", "input", "box")):
                 return TurnIntent(kind="screen_type", query=target, message=msg, action="enter" if enter else "", confidence=conf)
-            if low.startswith(("open ", "click ", "tap ", "select ")):
-                return TurnIntent(kind="screen_click", query=raw, confidence=conf)
+            if low.startswith(("open ", "click ", "tap ", "press ", "select ")):
+                return TurnIntent(kind="screen_click", query=target or raw, confidence=conf)
             return None
 
         return None

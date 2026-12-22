@@ -582,22 +582,31 @@ class AgentDesktopDriver:
         if t_low in digit_aliases:
             t_forms.add(digit_aliases[t_low])
 
-        # 1. Exact or substring name match
-        for r in pool:
-            if r.get("name", "").strip().lower() in t_forms:
-                return r
+        def _is_visible_ref(r: dict[str, Any]) -> bool:
+            st = [str(x).lower() for x in (r.get("states") or [])]
+            return not any(k in st for k in ("offscreen", "invisible", "hidden"))
+
+        # 1. Exact or substring name match (prefer visible elements over offscreen ones)
+        exact_hits = [r for r in pool if r.get("name", "").strip().lower() in t_forms]
+        if exact_hits:
+            vis_exact = [r for r in exact_hits if _is_visible_ref(r)]
+            return vis_exact[0] if vis_exact else exact_hits[0]
         sub_hits = [
             r for r in pool
             if any(tf in r.get("name", "").strip().lower() for tf in t_forms if len(tf) >= 2)
         ]
+        vis_sub = [r for r in sub_hits if _is_visible_ref(r)]
+        if vis_sub:
+            sub_hits = vis_sub
         if len(sub_hits) == 1:
             return sub_hits[0]
 
         # 2. Julia-1 Mind2Web semantic element picker (0 VRAM CPU)
         if julia is not None and hasattr(julia, "select_ui_element"):
-            idx, score = julia.select_ui_element(target_name, pool[:20])
-            if idx is not None and score >= 0.45 and 0 <= idx < len(pool):
-                return pool[idx]
+            cand_pool = sub_hits[:20] if sub_hits else pool[:20]
+            idx, score = julia.select_ui_element(target_name, cand_pool)
+            if idx is not None and score >= 0.45 and 0 <= idx < len(cand_pool):
+                return cand_pool[idx]
 
         # 3. Token overlap fallback
         t_tokens = set(re.findall(r"\w+", t_low))
