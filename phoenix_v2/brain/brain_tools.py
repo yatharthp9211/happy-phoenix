@@ -24,6 +24,10 @@ TOOL_LABELS: dict[str, str] = {
     "whatsapp_action": "Checking WhatsApp...",
     "ask_user": "Waiting for your reply...",
     "wait_for_app": "Waiting for app to load...",
+    "study_timer": "Updating study timer...",
+    "manage_todo": "Updating your to-do list...",
+    "study_qa": "Preparing lecture Q&A...",
+    "study_stats": "Checking study stats...",
 }
 
 
@@ -300,6 +304,127 @@ BRAIN_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["app_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "study_timer",
+            "description": (
+                "Start, pause, resume, stop, or check the user's study timer and focus guard. "
+                "While active, Phoenix warns if the user switches away from study tabs or opens coding apps."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["start", "pause", "resume", "stop", "status"],
+                        "description": "Timer action to perform.",
+                    },
+                    "subject": {
+                        "type": "string",
+                        "description": "Optional subject name (e.g. 'Physics', 'Organic Chemistry', 'Maths').",
+                    },
+                    "topic": {
+                        "type": "string",
+                        "description": "Optional lecture or chapter topic.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_todo",
+            "description": "Add, list, complete, uncomplete, or delete items on the user's study to-do list.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["add", "list", "complete", "uncomplete", "delete"],
+                        "description": "To-do operation.",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Task title (for add, or to match a task when completing/deleting).",
+                    },
+                    "subject": {
+                        "type": "string",
+                        "description": "Optional subject tag (e.g. 'Physics', 'Chemistry', 'Maths').",
+                    },
+                    "todo_id": {
+                        "type": "integer",
+                        "description": "Optional numeric ID of the to-do item.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "study_qa",
+            "description": (
+                "Start a post-lecture Q&A quiz on the current or specified study topic. "
+                "Can either open Gemini and ask Gemini to quiz the user, or return a structured quiz prompt for Phoenix chat."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "description": "Lecture or chapter topic (defaults to latest watched lecture if omitted).",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["phoenix", "gemini"],
+                        "description": "Whether to quiz inside Phoenix chat or open Gemini and send the Q&A prompt.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "study_stats",
+            "description": (
+                "Check today's study timer totals, lecture vs. non-lecture wasted video time, "
+                "or update break/water reminder alarm intervals."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["today", "videos", "set_alarms", "mark_video"],
+                        "description": "What to inspect or update.",
+                    },
+                    "study_block_min": {
+                        "type": "integer",
+                        "description": "Minutes of focused study before a break reminder.",
+                    },
+                    "break_min": {
+                        "type": "integer",
+                        "description": "Break duration in minutes.",
+                    },
+                    "water_interval_min": {
+                        "type": "integer",
+                        "description": "Minutes between hydration reminders.",
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": ["lecture", "distraction"],
+                        "description": "Category override for mark_video.",
+                    },
+                },
+                "required": ["kind"],
             },
         },
     },

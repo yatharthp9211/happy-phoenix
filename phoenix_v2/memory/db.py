@@ -98,6 +98,43 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL DEFAULT '',
     updated_ts REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS study_sessions (
+    id TEXT PRIMARY KEY,
+    subject TEXT NOT NULL DEFAULT 'General Study',
+    topic TEXT NOT NULL DEFAULT '',
+    started_ts REAL NOT NULL,
+    ended_ts REAL DEFAULT 0,
+    focused_sec INTEGER NOT NULL DEFAULT 0,
+    distracted_sec INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ACTIVE'
+);
+
+CREATE TABLE IF NOT EXISTS study_todos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT 'General',
+    completed INTEGER NOT NULL DEFAULT 0,
+    created_ts REAL NOT NULL,
+    completed_ts REAL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS video_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    app_name TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'distraction',
+    duration_sec INTEGER NOT NULL DEFAULT 0,
+    day_key TEXT NOT NULL,
+    last_seen_ts REAL NOT NULL,
+    UNIQUE(title, day_key)
+);
+
+CREATE TABLE IF NOT EXISTS study_overrides (
+    title_key TEXT PRIMARY KEY,
+    category TEXT NOT NULL,
+    updated_ts REAL NOT NULL
+);
 """
 
 
@@ -627,3 +664,268 @@ class PhoenixDB:
             "pending_approvals": int(pending_approvals),
             "completed_tasks": int(completed_tasks),
         }
+
+    # -----------------------------------------------------------------------
+    # Study Companion Suite: Sessions, To-Dos, Video Waste Tracker & Overrides
+    # -----------------------------------------------------------------------
+
+    @staticmethod
+    def _day_key(ts: Optional[float] = None) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(ts if ts is not None else time.time()))
+
+    @staticmethod
+    def _norm_title_key(title: str) -> str:
+        return " ".join((title or "").strip().lower().split())[:180]
+
+    def start_study_session(self, subject: str = "General Study", topic: str = "") -> dict[str, Any]:
+        sid = str(uuid.uuid4())[:8]
+        now = time.time()
+        subj = " ".join((subject or "General Study").split()).strip()[:80] or "General Study"
+        top = " ".join((topic or "").split()).strip()[:160]
+        with self._lock:
+            self._conn.execute(
+                "UPDATE study_sessions SET status='COMPLETED', ended_ts=? WHERE status IN ('ACTIVE', 'PAUSED')",
+                (now,),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO study_sessions (id, subject, topic, started_ts, ended_ts, focused_sec, distracted_sec, status)
+                VALUES (?, ?, ?, ?, 0, 0, 0, 'ACTIVE')
+                """,
+                (sid, subj, top, now),
+            )
+            self._conn.commit()
+        return {
+            "id": sid,
+            "subject": subj,
+            "topic": top,
+            "started_ts": now,
+            "ended_ts": 0.0,
+            "focused_sec": 0,
+            "distracted_sec": 0,
+            "status": "ACTIVE",
+        }
+
+    def update_study_session(
+        self,
+        session_id: str,
+        *,
+        focused_sec: Optional[int] = None,
+        distracted_sec: Optional[int] = None,
+        topic: Optional[str] = None,
+        status: Optional[str] = None,
+        ended_ts: Optional[float] = None,
+    ) -> bool:
+        fields: list[str] = []
+        vals: list[Any] = []
+        if focused_sec is not None:
+            fields.append("focused_sec=?")
+            vals.append(max(0, int(focused_sec)))
+        if distracted_sec is not None:
+            fields.append("distracted_sec=?")
+            vals.append(max(0, int(distracted_sec)))
+        if topic is not None:
+            fields.append("topic=?")
+            vals.append(" ".join(topic.split()).strip()[:160])
+        if status is not None:
+            fields.append("status=?")
+            vals.append(str(status).upper())
+        if ended_ts is not None:
+            fields.append("ended_ts=?")
+            vals.append(float(ended_ts))
+        if not fields:
+            return False
+        vals.append(session_id)
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE study_sessions SET {', '.join(fields)} WHERE id=?",
+                tuple(vals),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def get_active_study_session(self) -> Optional[dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM study_sessions WHERE status IN ('ACTIVE', 'PAUSED') ORDER BY started_ts DESC LIMIT 1"
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_today_study_stats(self, now_ts: Optional[float] = None) -> dict[str, Any]:
+        now = now_ts if now_ts is not None else time.time()
+        lt = time.localtime(now)
+        day_start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst))
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COUNT(*) AS sessions,
+                       COALESCE(SUM(focused_sec), 0) AS focused_sec,
+                       COALESCE(SUM(distracted_sec), 0) AS distracted_sec
+                FROM study_sessions
+                WHERE started_ts >= ?
+                """,
+                (day_start,),
+            ).fetchone()
+        return {
+            "sessions": int(row["sessions"]) if row else 0,
+            "focused_sec": int(row["focused_sec"]) if row else 0,
+            "distracted_sec": int(row["distracted_sec"]) if row else 0,
+        }
+
+    def add_todo(self, title: str, subject: str = "General") -> dict[str, Any]:
+        clean = " ".join((title or "").split()).strip()[:200]
+        if not clean:
+            raise ValueError("Todo title cannot be empty")
+        subj = " ".join((subject or "General").split()).strip()[:60] or "General"
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO study_todos (title, subject, completed, created_ts, completed_ts) VALUES (?, ?, 0, ?, 0)",
+                (clean, subj, now),
+            )
+            self._conn.commit()
+            tid = int(cur.lastrowid)
+        return {
+            "id": tid,
+            "title": clean,
+            "subject": subj,
+            "completed": 0,
+            "created_ts": now,
+            "completed_ts": 0.0,
+        }
+
+    def list_todos(self, include_completed: bool = True, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            if include_completed:
+                rows = self._conn.execute(
+                    "SELECT * FROM study_todos ORDER BY completed ASC, id DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM study_todos WHERE completed=0 ORDER BY id DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def toggle_todo(self, todo_id: int, completed: Optional[bool] = None) -> Optional[dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM study_todos WHERE id=?", (int(todo_id),)).fetchone()
+            if not row:
+                return None
+            new_state = (1 if completed else 0) if completed is not None else (0 if row["completed"] else 1)
+            comp_ts = time.time() if new_state else 0.0
+            self._conn.execute(
+                "UPDATE study_todos SET completed=?, completed_ts=? WHERE id=?",
+                (new_state, comp_ts, int(todo_id)),
+            )
+            self._conn.commit()
+            updated = self._conn.execute("SELECT * FROM study_todos WHERE id=?", (int(todo_id),)).fetchone()
+            return dict(updated) if updated else None
+
+    def delete_todo(self, todo_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM study_todos WHERE id=?", (int(todo_id),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def record_video_activity(
+        self,
+        title: str,
+        app_name: str = "",
+        category: str = "distraction",
+        duration_sec: int = 2,
+        now_ts: Optional[float] = None,
+    ) -> None:
+        clean_title = " ".join((title or "").split()).strip()[:180]
+        if not clean_title:
+            return
+        cat = "lecture" if str(category).strip().lower() == "lecture" else "distraction"
+        now = now_ts if now_ts is not None else time.time()
+        dk = self._day_key(now)
+        dur = max(1, int(duration_sec))
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO video_activity (title, app_name, category, duration_sec, day_key, last_seen_ts)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(title, day_key) DO UPDATE SET
+                    duration_sec = video_activity.duration_sec + excluded.duration_sec,
+                    category = excluded.category,
+                    app_name = CASE WHEN excluded.app_name != '' THEN excluded.app_name ELSE video_activity.app_name END,
+                    last_seen_ts = excluded.last_seen_ts
+                """,
+                (clean_title, (app_name or "").strip()[:60], cat, dur, dk, now),
+            )
+            self._conn.commit()
+
+    def reclassify_today_video(self, title: str, category: str, now_ts: Optional[float] = None) -> int:
+        clean_title = " ".join((title or "").split()).strip()[:180]
+        if not clean_title:
+            return 0
+        cat = "lecture" if str(category).strip().lower() == "lecture" else "distraction"
+        dk = self._day_key(now_ts)
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE video_activity SET category=? WHERE lower(title)=lower(?) AND day_key=?",
+                (cat, clean_title, dk),
+            )
+            self._conn.commit()
+            return int(cur.rowcount)
+
+    def get_today_video_stats(self, now_ts: Optional[float] = None, limit: int = 12) -> dict[str, Any]:
+        dk = self._day_key(now_ts)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM video_activity WHERE day_key=? ORDER BY last_seen_ts DESC LIMIT ?",
+                (dk, int(limit)),
+            ).fetchall()
+            totals = self._conn.execute(
+                """
+                SELECT category, COALESCE(SUM(duration_sec), 0) AS total_sec
+                FROM video_activity
+                WHERE day_key=?
+                GROUP BY category
+                """,
+                (dk,),
+            ).fetchall()
+        lecture_sec = 0
+        wasted_sec = 0
+        for r in totals:
+            if r["category"] == "lecture":
+                lecture_sec = int(r["total_sec"])
+            else:
+                wasted_sec += int(r["total_sec"])
+        return {
+            "day_key": dk,
+            "lecture_sec": lecture_sec,
+            "wasted_sec": wasted_sec,
+            "recent": [dict(r) for r in rows],
+        }
+
+    def set_study_override(self, title: str, category: str) -> None:
+        key = self._norm_title_key(title)
+        if not key:
+            return
+        cat = "lecture" if str(category).strip().lower() == "lecture" else "distraction"
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO study_overrides (title_key, category, updated_ts)
+                VALUES (?, ?, ?)
+                ON CONFLICT(title_key) DO UPDATE SET category=excluded.category, updated_ts=excluded.updated_ts
+                """,
+                (key, cat, time.time()),
+            )
+            self._conn.commit()
+
+    def get_study_override(self, title: str) -> Optional[str]:
+        key = self._norm_title_key(title)
+        if not key:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT category FROM study_overrides WHERE title_key=?",
+                (key,),
+            ).fetchone()
+            return str(row["category"]) if row else None

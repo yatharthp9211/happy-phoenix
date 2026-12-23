@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from phoenix_v2.config import DOWNLOADS_DIR, MODELS_DIR, PhoenixConfig, TrustTier
 from phoenix_v2.daemon.event_bus import Event, EventBus, EventType
+from phoenix_v2.daemon.study_guard import format_duration_hms
 from phoenix_v2.memory.db import PhoenixDB
 from phoenix_v2.ui.phoenix_rig import HAS_PYQT6, MOOD_PRESETS, PhoenixRigWidget
 from phoenix_v2.ui.rich_text import render_markdown_latex_html
@@ -545,6 +546,7 @@ def create_main_app_window(
                 ("users", "  Friends / Whitelist", 2),
                 ("brain", "  Memory & Knowledge", 3),
                 ("sliders", "  Settings && Mood", 4),
+                ("book_open", "  Study && Focus", 5),
             ]
             for icon_name, label, idx in nav_specs:
                 self._nav_icon_names.append(icon_name)
@@ -632,6 +634,7 @@ def create_main_app_window(
             self.stack.addWidget(self._build_friends_page())    # 2
             self.stack.addWidget(self._build_memory_page())     # 3
             self.stack.addWidget(self._build_settings_page())   # 4
+            self.stack.addWidget(self._build_study_page())      # 5
             body_row.addWidget(self.stack, 1)
 
             # Right Live Inspector Rail
@@ -1641,6 +1644,9 @@ def create_main_app_window(
                 self._refresh_friends()
             elif idx == 3:
                 self._refresh_memories()
+            elif idx == 5:
+                self._refresh_study_view()
+                self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "refresh"}, source="main_app")
 
         def _clear_layout(self, layout: QVBoxLayout) -> None:
             while layout.count() > 1:
@@ -2323,5 +2329,399 @@ def create_main_app_window(
                 self._refresh_approvals()
             elif ev.type == EventType.SESSION_CHANGED and ev.source != "main_app":
                 self._refresh_sessions_list()
+            elif ev.type == EventType.STUDY_STATUS:
+                self._apply_study_status(ev.payload or {})
+            elif ev.type == EventType.STUDY_ALERT:
+                msg = str((ev.payload or {}).get("message", "")).strip()
+                if msg and hasattr(self, "study_alert_lbl"):
+                    self.study_alert_lbl.setText(msg)
+                    self.study_alert_lbl.setVisible(True)
+                topic = str((ev.payload or {}).get("topic", "")).strip()
+                if topic and hasattr(self, "qa_topic_input"):
+                    self.qa_topic_input.setText(topic)
+
+        def _build_study_page(self) -> QWidget:
+            page = QWidget()
+            page.setObjectName("WorkspacePage")
+            outer = QVBoxLayout(page)
+            outer.setContentsMargins(0, 0, 0, 0)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setObjectName("ChatScroll")
+            body = QWidget()
+            body.setObjectName("ChatScrollContent")
+            vl = QVBoxLayout(body)
+            vl.setContentsMargins(20, 16, 20, 16)
+            vl.setSpacing(14)
+
+            hdr = QLabel("Study & Focus Companion")
+            hdr.setObjectName("PageTitle")
+            sub = QLabel("Track study timers, block coding/tab distractions, log lecture vs. wasted video time, manage to-dos, and run post-lecture Q&A.")
+            sub.setObjectName("PageSub")
+            sub.setWordWrap(True)
+            vl.addWidget(hdr)
+            vl.addWidget(sub)
+
+            self.study_alert_lbl = QLabel("")
+            self.study_alert_lbl.setObjectName("InlineAlertBanner")
+            self.study_alert_lbl.setWordWrap(True)
+            self.study_alert_lbl.setVisible(False)
+            vl.addWidget(self.study_alert_lbl)
+
+            # 1. Study Timer & Focus Guard Card
+            timer_card = QFrame()
+            timer_card.setObjectName("Card")
+            self._add_elevation(timer_card, blur=16, y_offset=3)
+            tc = QVBoxLayout(timer_card)
+            tc.setContentsMargins(16, 14, 16, 14)
+            tc.setSpacing(10)
+
+            top_r = QHBoxLayout()
+            t_title = QLabel("STUDY TIMER & FOCUS GUARD")
+            t_title.setObjectName("SectionKicker")
+            self.study_state_lbl = QLabel("Idle")
+            self.study_state_lbl.setObjectName("SubHint")
+            top_r.addWidget(t_title)
+            top_r.addStretch(1)
+            top_r.addWidget(self.study_state_lbl)
+            tc.addLayout(top_r)
+
+            self.study_timer_lbl = QLabel("00:00")
+            self.study_timer_lbl.setStyleSheet("font-size: 34px; font-weight: 800; letter-spacing: 1px;")
+            tc.addWidget(self.study_timer_lbl)
+
+            in_row = QHBoxLayout()
+            in_row.setSpacing(8)
+            self.study_subject_input = QLineEdit()
+            self.study_subject_input.setObjectName("FormInput")
+            self.study_subject_input.setPlaceholderText("Subject (e.g. Physics, Organic Chem)")
+            self.study_topic_input = QLineEdit()
+            self.study_topic_input.setObjectName("FormInput")
+            self.study_topic_input.setPlaceholderText("Chapter / Lecture topic (optional)")
+            in_row.addWidget(self.study_subject_input, 1)
+            in_row.addWidget(self.study_topic_input, 2)
+            tc.addLayout(in_row)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(8)
+            self.btn_study_start = QPushButton("Start Studying")
+            self.btn_study_start.setObjectName("PrimaryBtn")
+            self.btn_study_start.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_study_start.clicked.connect(self._on_study_start)
+
+            self.btn_study_pause = QPushButton("Pause")
+            self.btn_study_pause.setObjectName("GhostBtn")
+            self.btn_study_pause.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_study_pause.clicked.connect(self._on_study_pause_toggle)
+
+            self.btn_study_stop = QPushButton("Stop & Save")
+            self.btn_study_stop.setObjectName("GhostBtn")
+            self.btn_study_stop.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_study_stop.clicked.connect(lambda: self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "stop"}, source="main_app"))
+
+            self.chk_study_guard = QCheckBox("Block coding apps & tab switches")
+            self.chk_study_guard.setChecked(self.db.get_setting("study_guard_enabled", "1") != "0")
+            self.chk_study_guard.toggled.connect(
+                lambda chk: self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "toggle_guard", "enabled": chk}, source="main_app")
+            )
+
+            btn_row.addWidget(self.btn_study_start)
+            btn_row.addWidget(self.btn_study_pause)
+            btn_row.addWidget(self.btn_study_stop)
+            btn_row.addStretch(1)
+            btn_row.addWidget(self.chk_study_guard)
+            tc.addLayout(btn_row)
+
+            ov_row = QHBoxLayout()
+            ov_row.setSpacing(8)
+            self.study_cur_win_lbl = QLabel("Active video / tab: —")
+            self.study_cur_win_lbl.setObjectName("SubHint")
+            btn_mark_study = QPushButton("Mark as Study")
+            btn_mark_study.setObjectName("ChipBtn")
+            btn_mark_study.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_mark_study.clicked.connect(lambda: self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "mark_study"}, source="main_app"))
+            btn_mark_dist = QPushButton("Mark as Distraction")
+            btn_mark_dist.setObjectName("ChipBtn")
+            btn_mark_dist.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_mark_dist.clicked.connect(lambda: self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "mark_distraction"}, source="main_app"))
+            ov_row.addWidget(self.study_cur_win_lbl, 1)
+            ov_row.addWidget(btn_mark_study)
+            ov_row.addWidget(btn_mark_dist)
+            tc.addLayout(ov_row)
+            vl.addWidget(timer_card)
+
+            # 2. Today's Video Waste vs. Lecture Tracker Card
+            vid_card = QFrame()
+            vid_card.setObjectName("Card")
+            self._add_elevation(vid_card, blur=16, y_offset=3)
+            vc = QVBoxLayout(vid_card)
+            vc.setContentsMargins(16, 14, 16, 14)
+            vc.setSpacing(8)
+            v_title = QLabel("TODAY'S STUDY & VIDEO TRACKER")
+            v_title.setObjectName("SectionKicker")
+            vc.addWidget(v_title)
+
+            stats_row = QHBoxLayout()
+            stats_row.setSpacing(12)
+            self.stat_focused_lbl = QLabel("Focused: 00:00")
+            self.stat_focused_lbl.setStyleSheet("font-size: 13px; font-weight: 700;")
+            self.stat_lecture_lbl = QLabel("Lectures: 00:00")
+            self.stat_lecture_lbl.setStyleSheet("font-size: 13px; font-weight: 700;")
+            self.stat_wasted_lbl = QLabel("Wasted Videos: 00:00")
+            self.stat_wasted_lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #f43f5e;")
+            stats_row.addWidget(self.stat_focused_lbl)
+            stats_row.addWidget(self.stat_lecture_lbl)
+            stats_row.addWidget(self.stat_wasted_lbl)
+            stats_row.addStretch(1)
+            vc.addLayout(stats_row)
+
+            self.video_list_vbox = QVBoxLayout()
+            self.video_list_vbox.setSpacing(4)
+            self.video_list_vbox.addStretch(1)
+            vc.addLayout(self.video_list_vbox)
+            vl.addWidget(vid_card)
+
+            # 3. Post-Lecture Q&A Card
+            qa_card = QFrame()
+            qa_card.setObjectName("Card")
+            self._add_elevation(qa_card, blur=16, y_offset=3)
+            qc = QVBoxLayout(qa_card)
+            qc.setContentsMargins(16, 14, 16, 14)
+            qc.setSpacing(8)
+            q_title = QLabel("POST-LECTURE Q&A")
+            q_title.setObjectName("SectionKicker")
+            qc.addWidget(q_title)
+            qa_row = QHBoxLayout()
+            qa_row.setSpacing(8)
+            self.qa_topic_input = QLineEdit()
+            self.qa_topic_input.setObjectName("FormInput")
+            self.qa_topic_input.setPlaceholderText("Lecture topic (auto-fills from your latest lecture)")
+            btn_qa_phoenix = QPushButton("Quiz in Phoenix")
+            btn_qa_phoenix.setObjectName("PrimaryBtn")
+            btn_qa_phoenix.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_qa_phoenix.clicked.connect(self._on_start_qa_phoenix)
+            btn_qa_gemini = QPushButton("Open Gemini Q&A")
+            btn_qa_gemini.setObjectName("GhostBtn")
+            btn_qa_gemini.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_qa_gemini.clicked.connect(self._on_start_qa_gemini)
+            qa_row.addWidget(self.qa_topic_input, 1)
+            qa_row.addWidget(btn_qa_phoenix)
+            qa_row.addWidget(btn_qa_gemini)
+            qc.addLayout(qa_row)
+            vl.addWidget(qa_card)
+
+            # 4. Study To-Do List & Break/Water Alarms Card
+            todo_card = QFrame()
+            todo_card.setObjectName("Card")
+            self._add_elevation(todo_card, blur=16, y_offset=3)
+            td = QVBoxLayout(todo_card)
+            td.setContentsMargins(16, 14, 16, 14)
+            td.setSpacing(8)
+            td_title = QLabel("STUDY TO-DO LIST")
+            td_title.setObjectName("SectionKicker")
+            td.addWidget(td_title)
+
+            td_add_row = QHBoxLayout()
+            td_add_row.setSpacing(8)
+            self.todo_title_input = QLineEdit()
+            self.todo_title_input.setObjectName("FormInput")
+            self.todo_title_input.setPlaceholderText("Add study task (e.g. Solve 25 Electrostatics PYQs)")
+            self.todo_title_input.returnPressed.connect(self._on_add_todo)
+            self.todo_subj_combo = QComboBox()
+            self.todo_subj_combo.setObjectName("FormInput")
+            self.todo_subj_combo.addItems(["Physics", "Chemistry", "Maths", "General"])
+            btn_add_todo = QPushButton("Add Task")
+            btn_add_todo.setObjectName("PrimaryBtn")
+            btn_add_todo.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_add_todo.clicked.connect(self._on_add_todo)
+            td_add_row.addWidget(self.todo_title_input, 2)
+            td_add_row.addWidget(self.todo_subj_combo)
+            td_add_row.addWidget(btn_add_todo)
+            td.addLayout(td_add_row)
+
+            self.todo_list_vbox = QVBoxLayout()
+            self.todo_list_vbox.setSpacing(4)
+            self.todo_list_vbox.addStretch(1)
+            td.addLayout(self.todo_list_vbox)
+            vl.addWidget(todo_card)
+
+            # 5. Break & Hydration Alarms Card
+            alarm_card = QFrame()
+            alarm_card.setObjectName("Card")
+            self._add_elevation(alarm_card, blur=16, y_offset=3)
+            ac = QVBoxLayout(alarm_card)
+            ac.setContentsMargins(16, 14, 16, 14)
+            ac.setSpacing(8)
+            a_title = QLabel("BREAK & HYDRATION ALARMS")
+            a_title.setObjectName("SectionKicker")
+            ac.addWidget(a_title)
+            a_row = QHBoxLayout()
+            a_row.setSpacing(8)
+            self.alarm_study_input = QLineEdit(self.db.get_setting("study_block_min", "50"))
+            self.alarm_study_input.setObjectName("FormInput")
+            self.alarm_study_input.setFixedWidth(64)
+            self.alarm_break_input = QLineEdit(self.db.get_setting("study_break_min", "10"))
+            self.alarm_break_input.setObjectName("FormInput")
+            self.alarm_break_input.setFixedWidth(64)
+            self.alarm_water_input = QLineEdit(self.db.get_setting("study_water_min", "45"))
+            self.alarm_water_input.setObjectName("FormInput")
+            self.alarm_water_input.setFixedWidth(64)
+            btn_save_alarms = QPushButton("Save Alarms")
+            btn_save_alarms.setObjectName("GhostBtn")
+            btn_save_alarms.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_save_alarms.clicked.connect(self._on_save_alarms)
+            a_row.addWidget(QLabel("Study block (min):"))
+            a_row.addWidget(self.alarm_study_input)
+            a_row.addWidget(QLabel("Break (min):"))
+            a_row.addWidget(self.alarm_break_input)
+            a_row.addWidget(QLabel("Water every (min):"))
+            a_row.addWidget(self.alarm_water_input)
+            a_row.addStretch(1)
+            a_row.addWidget(btn_save_alarms)
+            ac.addLayout(a_row)
+            vl.addWidget(alarm_card)
+
+            vl.addStretch(1)
+            scroll.setWidget(body)
+            outer.addWidget(scroll, 1)
+            self._study_is_paused = False
+            self._refresh_study_view()
+            return page
+
+        def _on_study_start(self) -> None:
+            subj = self.study_subject_input.text().strip() or "General Study"
+            topic = self.study_topic_input.text().strip()
+            self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "start", "subject": subj, "topic": topic}, source="main_app")
+
+        def _on_study_pause_toggle(self) -> None:
+            cmd = "resume" if self._study_is_paused else "pause"
+            self.bus.emit(EventType.STUDY_COMMAND, {"cmd": cmd}, source="main_app")
+
+        def _on_add_todo(self) -> None:
+            title = self.todo_title_input.text().strip()
+            if not title:
+                return
+            subj = self.todo_subj_combo.currentText()
+            self.todo_title_input.clear()
+            self.db.add_todo(title, subject=subj)
+            self._refresh_study_view()
+            self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "refresh"}, source="main_app")
+
+        def _on_save_alarms(self) -> None:
+            try:
+                sb = int(self.alarm_study_input.text().strip())
+                br = int(self.alarm_break_input.text().strip())
+                wt = int(self.alarm_water_input.text().strip())
+            except ValueError:
+                return
+            self.db.set_setting("study_block_min", str(max(5, min(180, sb))))
+            self.db.set_setting("study_break_min", str(max(2, min(60, br))))
+            self.db.set_setting("study_water_min", str(max(5, min(180, wt))))
+            self.bus.emit(
+                EventType.STUDY_COMMAND,
+                {"cmd": "update_alarms", "study_block_min": sb, "break_min": br, "water_interval_min": wt},
+                source="main_app",
+            )
+
+        def _on_start_qa_phoenix(self) -> None:
+            topic = self.qa_topic_input.text().strip() or self.study_topic_input.text().strip()
+            self._switch_page(0)
+            self.bus.emit(
+                EventType.STUDY_COMMAND,
+                {"cmd": "start_qa_phoenix", "topic": topic, "session_id": self._current_session_id},
+                source="main_app",
+            )
+
+        def _on_start_qa_gemini(self) -> None:
+            topic = self.qa_topic_input.text().strip() or self.study_topic_input.text().strip()
+            self.bus.emit(EventType.STUDY_COMMAND, {"cmd": "start_qa_gemini", "topic": topic}, source="main_app")
+
+        def _refresh_study_view(self) -> None:
+            today_study = self.db.get_today_study_stats()
+            today_vids = self.db.get_today_video_stats()
+            todos = self.db.list_todos(include_completed=True, limit=40)
+            self._apply_study_status({
+                "today_study": today_study,
+                "today_videos": today_vids,
+                "todos": todos,
+            })
+
+        def _apply_study_status(self, st: dict[str, Any]) -> None:
+            if not hasattr(self, "study_timer_lbl"):
+                return
+            if "formatted_timer" in st:
+                self.study_timer_lbl.setText(str(st["formatted_timer"]))
+            if "status_label" in st:
+                self.study_state_lbl.setText(str(st["status_label"]))
+            if "paused" in st:
+                self._study_is_paused = bool(st["paused"])
+                self.btn_study_pause.setText("Resume" if self._study_is_paused else "Pause")
+            if st.get("current_video_title") or st.get("current_window"):
+                cur_txt = st.get("current_video_title") or st.get("current_window")
+                cat = st.get("current_video_category")
+                suffix = f" [{cat}]" if cat else ""
+                self.study_cur_win_lbl.setText(f"Active: {str(cur_txt)[:58]}{suffix}")
+            if st.get("latest_lecture") and not self.qa_topic_input.text().strip():
+                self.qa_topic_input.setText(str(st["latest_lecture"]))
+
+            ts = st.get("today_study") or {}
+            tv = st.get("today_videos") or {}
+            self.stat_focused_lbl.setText(f"Focused: {format_duration_hms(int(ts.get('focused_sec', 0)))}")
+            self.stat_lecture_lbl.setText(f"Lectures: {format_duration_hms(int(tv.get('lecture_sec', 0)))}")
+            self.stat_wasted_lbl.setText(f"Wasted Videos: {format_duration_hms(int(tv.get('wasted_sec', 0)))}")
+
+            # Render recent videos
+            self._clear_layout(self.video_list_vbox)
+            recent_vids = tv.get("recent") or []
+            if not recent_vids:
+                lbl = QLabel("No videos tracked today yet.")
+                lbl.setObjectName("SubHint")
+                self.video_list_vbox.insertWidget(0, lbl)
+            else:
+                for v in recent_vids[:6]:
+                    row = QWidget()
+                    rl = QHBoxLayout(row)
+                    rl.setContentsMargins(0, 2, 0, 2)
+                    cat_tag = "LECTURE" if v.get("category") == "lecture" else "WASTED"
+                    t_lbl = QLabel(f"[{cat_tag}] {str(v.get('title', ''))[:56]}")
+                    d_lbl = QLabel(format_duration_hms(int(v.get("duration_sec", 0))))
+                    d_lbl.setObjectName("SubHint")
+                    rl.addWidget(t_lbl, 1)
+                    rl.addWidget(d_lbl)
+                    self.video_list_vbox.insertWidget(self.video_list_vbox.count() - 1, row)
+
+            # Render todos
+            self._clear_layout(self.todo_list_vbox)
+            todos = st.get("todos") if "todos" in st else self.db.list_todos(include_completed=True, limit=40)
+            if not todos:
+                lbl = QLabel("No study tasks yet — add your first goal above.")
+                lbl.setObjectName("SubHint")
+                self.todo_list_vbox.insertWidget(0, lbl)
+            else:
+                for item in todos:
+                    row = QWidget()
+                    rl = QHBoxLayout(row)
+                    rl.setContentsMargins(0, 2, 0, 2)
+                    rl.setSpacing(8)
+                    tid = int(item["id"])
+                    chk = QCheckBox(f"{item['title']}  ({item['subject']})")
+                    chk.setChecked(bool(item.get("completed")))
+                    chk.toggled.connect(lambda _c, i=tid: self._on_toggle_todo_row(i))
+                    del_b = QPushButton("Delete")
+                    del_b.setObjectName("ChipBtn")
+                    del_b.setCursor(Qt.CursorShape.PointingHandCursor)
+                    del_b.clicked.connect(lambda _c, i=tid: self._on_delete_todo_row(i))
+                    rl.addWidget(chk, 1)
+                    rl.addWidget(del_b)
+                    self.todo_list_vbox.insertWidget(self.todo_list_vbox.count() - 1, row)
+
+        def _on_toggle_todo_row(self, todo_id: int) -> None:
+            self.db.toggle_todo(todo_id)
+            self._refresh_study_view()
+
+        def _on_delete_todo_row(self, todo_id: int) -> None:
+            self.db.delete_todo(todo_id)
+            self._refresh_study_view()
 
     return PhoenixMainWindow()

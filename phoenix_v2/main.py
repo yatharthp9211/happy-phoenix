@@ -31,6 +31,7 @@ from phoenix_v2.brain.server_manager import DualServerManager
 from phoenix_v2.config import DATA_DIR, PhoenixConfig, TrustTier
 from phoenix_v2.daemon.event_bus import Event, EventBus, EventType
 from phoenix_v2.daemon.notif_listener import NotificationListenerDaemon
+from phoenix_v2.daemon.study_guard import StudyCompanionDaemon, format_duration_hms
 from phoenix_v2.daemon.watchdog import PhoenixWatchdog
 from phoenix_v2.daemon.windows_sense import (
     exclude_self_windows_during_capture,
@@ -95,6 +96,13 @@ class PhoenixOrchestrator:
         )
         self.whatsapp = WhatsAppDriver(self.executor.skill_packs, self.uia, dry_run=dry_run)
         self.voice = LocalVoiceEngine(enabled=not dry_run)
+        self.study_guard = StudyCompanionDaemon(
+            db=self.db,
+            bus=self.bus,
+            julia=self.julia,
+            gemini_driver=self.gemini,
+            dry_run=dry_run,
+        )
 
         self._turn_queue: "queue.Queue[tuple[str, Optional[str]]]" = queue.Queue()
         self._turn_worker_lock = threading.Lock()
@@ -108,6 +116,7 @@ class PhoenixOrchestrator:
         self.bus.subscribe(EventType.APPROVAL_DECISION, self._on_approval_decision)
         self.bus.subscribe(EventType.BRIEFING_READY, self._on_briefing_ready)
         self.bus.subscribe(EventType.SETTINGS_CHANGED, self._on_settings_changed)
+        self.bus.subscribe(EventType.STUDY_COMMAND, self._on_study_command)
 
     def _hydrate_settings_from_db(self) -> None:
         """Apply persisted Main App settings (selected model, silent draft mode) on startup."""
@@ -148,6 +157,72 @@ class PhoenixOrchestrator:
                         self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
 
                 threading.Thread(target=_swap, name="phoenix-model-swap", daemon=True).start()
+
+    def _on_study_command(self, ev: Event) -> None:
+        """Handle Study & Focus UI commands from Companion Hub or Floating Thought Bubble."""
+        payload = ev.payload or {}
+        cmd = str(payload.get("cmd", "")).strip().lower()
+        if not cmd:
+            return
+        try:
+            if cmd == "start":
+                self.study_guard.start_session(
+                    subject=str(payload.get("subject") or "General Study"),
+                    topic=str(payload.get("topic") or ""),
+                )
+            elif cmd == "pause":
+                self.study_guard.pause_session()
+            elif cmd == "resume":
+                self.study_guard.resume_session()
+            elif cmd == "stop":
+                self.study_guard.stop_session()
+            elif cmd == "toggle_guard":
+                self.study_guard.set_guard_enabled(bool(payload.get("enabled", True)))
+            elif cmd == "update_alarms":
+                self.study_guard.update_alarm_settings(
+                    study_block_min=payload.get("study_block_min"),
+                    break_min=payload.get("break_min"),
+                    water_interval_min=payload.get("water_interval_min"),
+                )
+            elif cmd == "mark_study":
+                self.study_guard.mark_current_video("lecture", title=payload.get("title"))
+            elif cmd == "mark_distraction":
+                self.study_guard.mark_current_video("distraction", title=payload.get("title"))
+            elif cmd == "add_todo":
+                title = str(payload.get("title") or "").strip()
+                if title:
+                    self.db.add_todo(title, subject=str(payload.get("subject") or "General"))
+                    self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+            elif cmd == "toggle_todo":
+                tid = payload.get("todo_id")
+                if tid is not None:
+                    self.db.toggle_todo(int(tid))
+                    self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+            elif cmd == "delete_todo":
+                tid = payload.get("todo_id")
+                if tid is not None:
+                    self.db.delete_todo(int(tid))
+                    self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+            elif cmd == "start_qa_gemini":
+                topic = str(payload.get("topic") or "").strip()
+                threading.Thread(
+                    target=self.study_guard.launch_gemini_qa,
+                    args=(topic,),
+                    name="phoenix-gemini-qa",
+                    daemon=True,
+                ).start()
+            elif cmd == "start_qa_phoenix":
+                topic = str(payload.get("topic") or "").strip()
+                prompt = self.study_guard.build_qa_prompt(topic)
+                self.bus.emit(
+                    EventType.USER_MESSAGE,
+                    {"text": prompt, "session_id": payload.get("session_id")},
+                    source="study_qa",
+                )
+            elif cmd == "refresh":
+                self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+        except Exception as exc:
+            self.bus.emit(EventType.ERROR_OCCURRED, {"message": f"Study command '{cmd}' failed: {exc}"})
 
     def _resolve_last_whatsapp_contact(self, prior_turns: list[dict[str, str]]) -> str:
         """Resolve the most recently referenced WhatsApp contact from state or recent chat turns."""
@@ -1375,6 +1450,109 @@ class PhoenixOrchestrator:
                     return f"{app_name} is now loaded and focused in the foreground."
                 return f"{app_name} did not take foreground focus within {timeout_sec}s; it may still be loading or minimized."
 
+            if name == "study_timer":
+                action = str(args.get("action") or "status").strip().lower()
+                subject = str(args.get("subject") or "General Study").strip()
+                topic = str(args.get("topic") or "").strip()
+                if action == "start":
+                    st = self.study_guard.start_session(subject=subject, topic=topic)
+                    return f"Started study timer for {st['session']['subject']}. Focus guard is {'ON' if st['focus_guard_enabled'] else 'OFF'}."
+                if action == "pause":
+                    st = self.study_guard.pause_session()
+                    return f"Paused study timer at {st['formatted_timer']}."
+                if action == "resume":
+                    st = self.study_guard.resume_session()
+                    return f"Resumed study timer ({st['formatted_timer']})."
+                if action == "stop":
+                    st = self.study_guard.stop_session()
+                    tot = st["today_study"]
+                    return f"Stopped study timer. Today's total focused time: {format_duration_hms(tot['focused_sec'])} across {tot['sessions']} session(s)."
+                st = self.study_guard.get_status()
+                return (
+                    f"Study status: {st['status_label']} | Current session: {st['formatted_timer']} | "
+                    f"Today focused: {format_duration_hms(st['today_study']['focused_sec'])} | "
+                    f"Lecture video: {format_duration_hms(st['today_videos']['lecture_sec'])} | "
+                    f"Non-lecture video wasted: {format_duration_hms(st['today_videos']['wasted_sec'])}."
+                )
+
+            if name == "manage_todo":
+                action = str(args.get("action") or "list").strip().lower()
+                title = str(args.get("title") or "").strip()
+                subject = str(args.get("subject") or "General").strip()
+                todo_id = args.get("todo_id")
+                if action == "add":
+                    if not title:
+                        return "Error: missing todo title."
+                    item = self.db.add_todo(title, subject=subject)
+                    self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+                    return f"Added to-do #{item['id']}: {item['title']} [{item['subject']}]."
+                if action in ("complete", "uncomplete", "delete"):
+                    target_id = int(todo_id) if todo_id is not None else None
+                    if target_id is None and title:
+                        t_low = title.lower()
+                        for it in self.db.list_todos(include_completed=True):
+                            if t_low in str(it["title"]).lower():
+                                target_id = int(it["id"])
+                                break
+                    if target_id is None:
+                        return "Error: could not find matching to-do item."
+                    if action == "delete":
+                        ok = self.db.delete_todo(target_id)
+                        self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+                        return f"Deleted to-do #{target_id}." if ok else f"To-do #{target_id} not found."
+                    updated = self.db.toggle_todo(target_id, completed=(action == "complete"))
+                    self.bus.emit(EventType.STUDY_STATUS, self.study_guard.get_status(), source="study_guard")
+                    return f"Updated to-do #{target_id}: {updated['title']} ({'done' if updated['completed'] else 'pending'})." if updated else f"To-do #{target_id} not found."
+                items = self.db.list_todos(include_completed=True, limit=30)
+                if not items:
+                    return "Your study to-do list is empty."
+                lines = [f"#{it['id']} [{'x' if it['completed'] else ' '}] {it['title']} ({it['subject']})" for it in items]
+                return "Study To-Do List:\n" + "\n".join(lines)
+
+            if name == "study_qa":
+                topic = str(args.get("topic") or "").strip()
+                mode = str(args.get("mode") or "phoenix").strip().lower()
+                if mode == "gemini":
+                    return self.study_guard.launch_gemini_qa(topic)
+                chosen = topic or self.study_guard.get_status().get("latest_lecture") or "your recent lecture"
+                return (
+                    f"Start a 5-question Class 12 CBSE / JEE quiz on '{chosen}'. "
+                    "Ask Question 1 right now (clear, concise, exam-relevant) and wait for Yatharth's answer before giving Question 2."
+                )
+
+            if name == "study_stats":
+                kind = str(args.get("kind") or "today").strip().lower()
+                if kind == "set_alarms":
+                    st = self.study_guard.update_alarm_settings(
+                        study_block_min=args.get("study_block_min"),
+                        break_min=args.get("break_min"),
+                        water_interval_min=args.get("water_interval_min"),
+                    )
+                    return (
+                        f"Updated study alarms: Break every {st['study_block_min']} min ({st['break_min']} min break), "
+                        f"Water reminder every {st['water_interval_min']} min."
+                    )
+                if kind == "mark_video":
+                    cat = str(args.get("category") or "lecture").strip().lower()
+                    st = self.study_guard.mark_current_video(cat)
+                    return f"Marked '{st['current_video_title'] or 'current video'}' as {cat}."
+                st = self.study_guard.get_status()
+                tv = st["today_videos"]
+                ts = st["today_study"]
+                if kind == "videos":
+                    recent = ", ".join(f"{r['title'][:40]} ({r['category']}, {format_duration_hms(r['duration_sec'])})" for r in tv["recent"][:5])
+                    return (
+                        f"Today's video time — Lectures: {format_duration_hms(tv['lecture_sec'])}, "
+                        f"Non-lecture wasted: {format_duration_hms(tv['wasted_sec'])}. "
+                        f"Recent: {recent or 'None'}."
+                    )
+                return (
+                    f"Today's study: {format_duration_hms(ts['focused_sec'])} focused across {ts['sessions']} session(s) "
+                    f"({format_duration_hms(ts['distracted_sec'])} distracted). "
+                    f"Videos: {format_duration_hms(tv['lecture_sec'])} lectures, {format_duration_hms(tv['wasted_sec'])} wasted. "
+                    f"Pending to-dos: {st['pending_todos']}."
+                )
+
             return f"Unknown tool: {name}"
         except Exception as exc:
             return f"Tool '{name}' failed: {exc}"
@@ -1565,6 +1743,7 @@ def main() -> None:
         orch.servers.start_brain()
     orch.notifs.start()
     orch.watchdog.start()
+    orch.study_guard.start()
 
     if args.gemini_loop:
         print(orch.gemini.run_qa_loop(orch, max_turns=args.gemini_turns))
@@ -1584,6 +1763,7 @@ def main() -> None:
             if user_in:
                 print("Phoenix>", orch.handle_user_turn(user_in))
     orch.voice.stop()
+    orch.study_guard.stop()
     orch.watchdog.stop()
     orch.notifs.stop()
     orch.servers.shutdown()

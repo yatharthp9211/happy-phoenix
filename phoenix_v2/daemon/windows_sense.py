@@ -924,6 +924,74 @@ def trim_background_ram(
     }
 
 
+def get_foreground_window_info() -> dict[str, Any]:
+    """Return active foreground window title, process name, PID, and self-window flag (0 VRAM)."""
+    empty = {"hwnd": 0, "pid": 0, "title": "", "process_name": "", "is_self": False}
+    if not IS_WINDOWS:
+        return empty
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        hwnd = int(user32.GetForegroundWindow() or 0)
+        if not hwnd:
+            return empty
+
+        pid_c = wt.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_c))
+        pid = int(pid_c.value)
+        is_self = pid == os.getpid()
+
+        length = int(user32.GetWindowTextLengthW(hwnd) or 0)
+        title = ""
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+
+        proc_name = ""
+        if pid > 4:
+            # PROCESS_QUERY_LIMITED_INFORMATION (0x1000)
+            h = kernel32.OpenProcess(0x1000, False, pid)
+            if h:
+                try:
+                    nbuf = ctypes.create_unicode_buffer(512)
+                    sz = ctypes.c_ulong(512)
+                    if kernel32.QueryFullProcessImageNameW(h, 0, nbuf, ctypes.byref(sz)):
+                        proc_name = nbuf.value.rsplit("\\", 1)[-1].lower()
+                finally:
+                    kernel32.CloseHandle(h)
+        return {
+            "hwnd": hwnd,
+            "pid": pid,
+            "title": title,
+            "process_name": proc_name,
+            "is_self": is_self,
+        }
+    except Exception:
+        return empty
+
+
+def play_gentle_chime(kind: str = "break") -> bool:
+    """Play a soft, non-blocking Windows chime for break/water/focus reminders."""
+    if not IS_WINDOWS:
+        return False
+    if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+        return False
+    try:
+        import winsound
+
+        k = (kind or "break").strip().lower()
+        if k == "alert":
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        elif k == "water":
+            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+        else:
+            winsound.MessageBeep(winsound.MB_OK)
+        return True
+    except Exception:
+        return False
+
+
 def get_system_snapshot() -> dict[str, Any]:
     """Compact live snapshot of Windows 11 awareness signals (0 VRAM)."""
     fs, fs_reason = is_fullscreen_or_busy()

@@ -149,6 +149,135 @@ def create_island_window(
                 y = (self.height() - h) / 2.0
                 p.drawRoundedRect(QRectF(x, y, 3.0, h), 1.5, 1.5)
 
+    class MascotThoughtBubble(QWidget):
+        """Compact 1-2 line floating thought box anchored beside the minimized mascot."""
+
+        SEVERITY_ACCENTS = {
+            "alert": "#f43f5e",
+            "water": "#06b6d4",
+            "break": "#10b981",
+            "qa": "#8b5cf6",
+            "info": "#f59e0b",
+        }
+
+        def __init__(self, on_action: Any = None) -> None:
+            super().__init__(None)
+            self.setWindowTitle("PHOENIX Thought Bubble")
+            self.setWindowFlags(
+                Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnTopHint
+                | Qt.WindowType.Tool
+                | Qt.WindowType.WindowDoesNotAcceptFocus
+            )
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self._on_action = on_action
+            self._accent = "#f59e0b"
+            self._action_cmd = ""
+            self._action_payload: dict[str, Any] = {}
+
+            lay = QHBoxLayout(self)
+            lay.setContentsMargins(12, 8, 10, 8)
+            lay.setSpacing(8)
+
+            self.msg_lbl = QLabel("")
+            self.msg_lbl.setWordWrap(True)
+            self.msg_lbl.setMaximumWidth(235)
+            self.msg_lbl.setStyleSheet(
+                "color: #f8fafc; font-size: 11px; font-weight: 700; background: transparent;"
+            )
+            lay.addWidget(self.msg_lbl, 1)
+
+            self.action_btn = QPushButton("")
+            self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.action_btn.setVisible(False)
+            self.action_btn.clicked.connect(self._trigger_action)
+            lay.addWidget(self.action_btn)
+
+            self.close_btn = QPushButton("×")
+            self.close_btn.setFixedSize(18, 18)
+            self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.close_btn.setStyleSheet(
+                "QPushButton { background: rgba(51,65,85,150); color: #cbd5e1; border: none;"
+                " border-radius: 9px; font-size: 11px; font-weight: 800; }"
+                "QPushButton:hover { background: rgba(71,85,105,220); color: #ffffff; }"
+            )
+            self.close_btn.clicked.connect(self.hide)
+            lay.addWidget(self.close_btn)
+
+            self._hide_timer = QTimer(self)
+            self._hide_timer.setSingleShot(True)
+            self._hide_timer.timeout.connect(self.hide)
+
+        def _trigger_action(self) -> None:
+            cmd = self._action_cmd
+            payload = dict(self._action_payload)
+            self.hide()
+            if cmd and callable(self._on_action):
+                self._on_action(cmd, payload)
+
+        def show_thought(
+            self,
+            text: str,
+            anchor_rect: QRect,
+            dock_side: Optional[str] = "right",
+            *,
+            severity: str = "info",
+            duration_sec: float = 6.0,
+            action_label: str = "",
+            action_cmd: str = "",
+            action_payload: Optional[dict[str, Any]] = None,
+        ) -> None:
+            clean = " ".join((text or "").split()).strip()
+            if not clean:
+                return
+            self._accent = self.SEVERITY_ACCENTS.get(str(severity).lower(), "#f59e0b")
+            self._action_cmd = str(action_cmd or "").strip()
+            self._action_payload = dict(action_payload or {})
+            self.msg_lbl.setText(clean)
+            if action_label and self._action_cmd:
+                self.action_btn.setText(action_label)
+                self.action_btn.setStyleSheet(
+                    f"QPushButton {{ background: {self._accent}; color: #0f172a; border: none;"
+                    " border-radius: 9px; padding: 3px 9px; font-size: 10px; font-weight: 800; }}"
+                    "QPushButton:hover { opacity: 0.9; }"
+                )
+                self.action_btn.setVisible(True)
+            else:
+                self.action_btn.setVisible(False)
+            self.adjustSize()
+            self.reposition(anchor_rect, dock_side)
+            self.show()
+            self.update()
+            self._hide_timer.start(max(1500, int(float(duration_sec) * 1000)))
+
+        def reposition(self, anchor_rect: QRect, dock_side: Optional[str] = "right") -> None:
+            screen = QApplication.primaryScreen().availableGeometry()
+            w = max(140, self.sizeHint().width())
+            h = max(36, self.sizeHint().height())
+            self.resize(w, h)
+            if dock_side == "left":
+                x = anchor_rect.right() + 8
+            else:
+                x = anchor_rect.left() - w - 8
+            y = anchor_rect.center().y() - h // 2
+            x = max(screen.x() + 6, min(x, screen.x() + screen.width() - w - 6))
+            y = max(screen.y() + 6, min(y, screen.y() + screen.height() - h - 6))
+            self.move(x, y)
+
+        def paintEvent(self, _ev: Any) -> None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = self.rect().adjusted(2, 2, -2, -2)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(r), 14, 14)
+            grad = QLinearGradient(0, 0, 0, r.height())
+            grad.setColorAt(0.0, QColor(15, 23, 42, 245))
+            grad.setColorAt(1.0, QColor(9, 13, 24, 250))
+            p.fillPath(path, QBrush(grad))
+            p.setPen(QPen(QColor(self._accent), 1.5))
+            p.drawPath(path)
+
     class DynamicIslandV2(QWidget):
         DOCKED_W = 58
         DOCKED_H = 56
@@ -201,6 +330,9 @@ def create_island_window(
                 except RuntimeError:
                     pass
             bus.subscribe(None, _safe_emit)
+
+            self.thought_bubble = MascotThoughtBubble(on_action=self._on_thought_action)
+            self._study_timer_label = ""
 
             self._build_ui()
             self._snap_geometry(expanded=False)
@@ -687,6 +819,8 @@ def create_island_window(
                 self.move(new_pos)
                 self._custom_center_x = new_pos.x() + self.width() // 2
                 self._custom_top_y = new_pos.y()
+                if self.thought_bubble.isVisible():
+                    self.thought_bubble.reposition(self.frameGeometry(), self._dock_side)
                 ev.accept()
 
         def mouseReleaseEvent(self, ev: Any) -> None:
@@ -930,6 +1064,35 @@ def create_island_window(
             if (now - self._last_interaction_ts) >= 90.0 and self._mood != "sleepy":
                 self._set_mood("sleepy", "Zzz... tap me anytime")
 
+        def _on_thought_action(self, cmd: str, payload: dict[str, Any]) -> None:
+            req = dict(payload or {})
+            req["cmd"] = cmd
+            bus.emit(EventType.STUDY_COMMAND, req, source="thought_bubble")
+
+        def show_thought_bubble(
+            self,
+            text: str,
+            *,
+            mood: str = "idle",
+            severity: str = "info",
+            duration_sec: float = 6.0,
+            action_label: str = "",
+            action_cmd: str = "",
+            action_payload: Optional[dict[str, Any]] = None,
+        ) -> None:
+            if mood in MOOD_PRESETS:
+                self._set_mood(mood, text[:34], hold_seconds=min(6.0, float(duration_sec)))
+            self.thought_bubble.show_thought(
+                text,
+                self.frameGeometry(),
+                self._dock_side,
+                severity=severity,
+                duration_sec=duration_sec,
+                action_label=action_label,
+                action_cmd=action_cmd,
+                action_payload=action_payload,
+            )
+
         def _seed_demo(self) -> None:
             self._animate_expand(True)
 
@@ -1048,6 +1211,29 @@ def create_island_window(
                 m = str(ev.payload.get("mood", "idle"))
                 self._manual_mood_until = time.monotonic() + 8.0
                 self._set_mood(m, f"Mood: {m}")
+            elif ev.type == EventType.THOUGHT_BUBBLE:
+                p = ev.payload or {}
+                self.show_thought_bubble(
+                    str(p.get("text", "")),
+                    mood=str(p.get("mood", "idle")),
+                    severity=str(p.get("severity", "info")),
+                    duration_sec=float(p.get("duration_sec", 6.0)),
+                    action_label=str(p.get("action_label", "")),
+                    action_cmd=str(p.get("action_cmd", "")),
+                    action_payload=p.get("action_payload") or {},
+                )
+            elif ev.type == EventType.STUDY_STATUS:
+                p = ev.payload or {}
+                if p.get("active"):
+                    self._study_timer_label = f"Studying · {p.get('formatted_timer', '00:00')}"
+                    if not self._busy:
+                        self.sub_lbl.setText(self._study_timer_label)
+                elif p.get("paused"):
+                    self._study_timer_label = f"Paused · {p.get('formatted_timer', '00:00')}"
+                    if not self._busy:
+                        self.sub_lbl.setText(self._study_timer_label)
+                else:
+                    self._study_timer_label = ""
             elif ev.type == EventType.OPEN_MAIN_APP:
                 self._open_main_app()
             elif ev.type == EventType.SESSION_CHANGED and ev.source != "island":
