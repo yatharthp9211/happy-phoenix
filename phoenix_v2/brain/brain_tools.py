@@ -22,6 +22,8 @@ TOOL_LABELS: dict[str, str] = {
     "youtube_control": "Controlling YouTube...",
     "web_search": "Searching the web...",
     "whatsapp_action": "Checking WhatsApp...",
+    "ask_user": "Waiting for your reply...",
+    "wait_for_app": "Waiting for app to load...",
 }
 
 
@@ -247,6 +249,57 @@ BRAIN_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_user",
+            "description": (
+                "Pause mid-task and ask the user a short clarifying question when a required detail "
+                "is missing (such as a contact name, which app to use, or confirmation). Provide "
+                "2-4 short clickable quick_replies when helpful so the user can answer in one tap."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "Short, direct question to ask the user.",
+                    },
+                    "quick_replies": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional 2-4 concise 1-tap quick-reply chip labels.",
+                    },
+                },
+                "required": ["question"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "wait_for_app",
+            "description": (
+                "Wait patiently for a launching or slow-loading Windows app (e.g. WhatsApp, "
+                "Snapchat, Chrome, VS Code) to finish loading and take foreground focus before "
+                "clicking or typing inside it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "app_name": {
+                        "type": "string",
+                        "description": "Name of the app window to wait for.",
+                    },
+                    "timeout_sec": {
+                        "type": "integer",
+                        "description": "Maximum seconds to wait (default 8, max 15).",
+                    },
+                },
+                "required": ["app_name"],
             },
         },
     },

@@ -101,6 +101,7 @@ class PhoenixOrchestrator:
         self._turn_worker: Optional[threading.Thread] = None
         self._notif_lock = threading.Lock()
         self._last_whatsapp_contact: str = ""
+        self._pending_clarification: Optional[dict[str, Any]] = None
 
         self.bus.subscribe(EventType.USER_MESSAGE, self._on_user_message)
         self.bus.subscribe(EventType.NOTIFICATION, self._on_notification)
@@ -435,12 +436,40 @@ class PhoenixOrchestrator:
         app_key = self.db.session_app_key(session_id) if session_id else "island_chat"
         if session_id:
             self.db.touch_session(session_id, auto_title_from=text)
+        self.bus.emit(EventType.QUICK_REPLIES, {"options": [], "session_id": session_id}, source="brain")
         self.bus.emit(EventType.STATUS_CHANGE, {"state": "thinking", "label": "Thinking...", "color": "blue"})
         # Fetch rolling summary + uncompacted hot turns BEFORE logging the current turn
         summary_rec = self.db.get_chat_summary(app_key)
         uncompacted = self.db.uncompacted_chat_turns(app_key, after_id=summary_rec["compacted_up_to_id"])
         prior_turns = [{"role": t["role"], "content": t["content"]} for t in uncompacted[-20:]]
         self.db.log_message("Yatharth", app_key, "in", text, auto_handled=False)
+
+        # Resume pending mid-chat clarification directly in the main brain with full context
+        pending_c = self._pending_clarification
+        if pending_c is not None:
+            age = time.time() - float(pending_c.get("ts", 0.0) or 0.0)
+            same_sess = pending_c.get("session_id") == session_id
+            self._pending_clarification = None
+            if age <= 300.0 and same_sess:
+                custom_sys = self.db.get_setting("custom_system_prompt", "").strip()
+                sys_prompt = build_chat_system_prompt(
+                    self.cfg,
+                    self.db.recent_memories(limit=15),
+                    rolling_summary=summary_rec["summary"],
+                )
+                if custom_sys:
+                    sys_prompt = f"{sys_prompt}\n\nUser custom instructions:\n{custom_sys}"
+                resume_prompt = (
+                    f"Previous user request: {pending_c.get('original_goal', '')}\n"
+                    f"You asked for clarification: {pending_c.get('question', '')}\n"
+                    f"User's reply: {text}\n"
+                    "Now complete the original request using your available tools."
+                )
+                reply = self._brain_agent_call(sys_prompt, resume_prompt, temperature=0.4, history=prior_turns, session_id=session_id)
+                self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
+                if self._pending_clarification is None:
+                    self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
+                return reply
 
         # Persistent memory auto-capture & forget handling
         forget_q = self._extract_forget_query(text)
@@ -797,7 +826,8 @@ class PhoenixOrchestrator:
                 sys_prompt = f"{sys_prompt}\n\nUser custom instructions:\n{custom_sys}"
             reply = self._brain_agent_call(sys_prompt, text, temperature=0.5, history=prior_turns, session_id=session_id)
             self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
-            self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
+            if self._pending_clarification is None:
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
             if not self.dry_run and not session_id:
                 threading.Thread(target=self.maybe_compact_chat, daemon=True).start()
             return reply
@@ -1326,6 +1356,25 @@ class PhoenixOrchestrator:
                     return self.whatsapp.type_draft(message, send=True)
                 return "Error: missing contact for WhatsApp action."
 
+            if name == "wait_for_app":
+                app_name = str(args.get("app_name") or "").strip()
+                if not app_name:
+                    return "Error: missing app_name."
+                try:
+                    timeout_sec = max(1, min(15, int(args.get("timeout_sec") or 8)))
+                except (TypeError, ValueError):
+                    timeout_sec = 8
+                self.executor._last_opened_app = app_name
+                self.executor._last_opened_ts = time.time()
+                self.bus.emit(
+                    EventType.STATUS_CHANGE,
+                    {"state": "loading_app", "label": f"Waiting for {app_name} to load...", "color": "cyan"},
+                )
+                ready = self.executor._wait_and_focus_last_opened_app(max_wait=float(timeout_sec))
+                if ready:
+                    return f"{app_name} is now loaded and focused in the foreground."
+                return f"{app_name} did not take foreground focus within {timeout_sec}s; it may still be loading or minimized."
+
             return f"Unknown tool: {name}"
         except Exception as exc:
             return f"Tool '{name}' failed: {exc}"
@@ -1389,11 +1438,36 @@ class PhoenixOrchestrator:
                 t_name = tc["name"]
                 t_args = tc.get("arguments") or {}
                 t_id = tc.get("id") or "call_0"
+                if t_name == "ask_user":
+                    question = str(t_args.get("question") or "Could you clarify what you'd like me to do?").strip()
+                    raw_qr = t_args.get("quick_replies") or []
+                    q_opts = [str(x).strip() for x in raw_qr if str(x).strip()][:5] if isinstance(raw_qr, list) else []
+                    self._pending_clarification = {
+                        "original_goal": user_prompt,
+                        "question": question,
+                        "session_id": session_id,
+                        "ts": time.time(),
+                    }
+                    self.bus.emit(
+                        EventType.STATUS_CHANGE,
+                        {"state": "waiting_user", "label": "Waiting for your reply...", "color": "purple"},
+                    )
+                    self.bus.emit(
+                        EventType.QUICK_REPLIES,
+                        {"options": q_opts, "session_id": session_id},
+                        source="brain",
+                    )
+                    self.bus.emit(EventType.ASSISTANT_STREAM_START, {"session_id": session_id}, source="brain")
+                    self.bus.emit(EventType.ASSISTANT_STREAM_CHUNK, {"chunk": question, "session_id": session_id}, source="brain")
+                    self.bus.emit(EventType.ASSISTANT_STREAM_END, {"text": question, "session_id": session_id}, source="brain")
+                    return question
                 if t_name == "read_screen":
                     used_screen_read = True
+                st_name = "loading_app" if t_name in ("wait_for_app", "open_app") else "working"
+                st_color = "cyan" if st_name == "loading_app" else "blue"
                 self.bus.emit(
                     EventType.STATUS_CHANGE,
-                    {"state": "working", "label": TOOL_LABELS.get(t_name, f"Running {t_name}..."), "color": "blue"},
+                    {"state": st_name, "label": TOOL_LABELS.get(t_name, f"Running {t_name}..."), "color": st_color},
                 )
                 obs = self._dispatch_brain_tool(t_name, t_args, user_text=user_prompt)
                 messages.append({"role": "tool", "tool_call_id": t_id, "name": t_name, "content": str(obs)})

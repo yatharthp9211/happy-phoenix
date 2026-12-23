@@ -252,16 +252,10 @@ def create_main_app_window(
             lay.addWidget(self.chat_scroll, 1)
 
             # Quick-reply chips strip
-            qr_row = QHBoxLayout()
-            qr_row.setSpacing(6)
-            for prompt in QUICK_REPLIES:
-                chip = QPushButton(prompt)
-                chip.setCursor(Qt.CursorShape.PointingHandCursor)
-                chip.setObjectName("ChipBtn")
-                chip.clicked.connect(lambda _c, p=prompt: self._send_prompt(p))
-                qr_row.addWidget(chip)
-            qr_row.addStretch(1)
-            lay.addLayout(qr_row)
+            self._qr_layout = QHBoxLayout()
+            self._qr_layout.setSpacing(6)
+            lay.addLayout(self._qr_layout)
+            self._set_quick_replies(QUICK_REPLIES, dynamic=False)
 
             # Named loading indicator bar
             self.loading_lbl = QLabel("")
@@ -895,12 +889,49 @@ def create_main_app_window(
                 self._refresh_sessions_list()
                 self.bus.emit(EventType.SESSION_CHANGED, {"session_id": None}, source="main_app")
 
+        def _set_quick_replies(self, options: list[str], *, dynamic: bool = False) -> None:
+            while self._qr_layout.count():
+                item = self._qr_layout.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.deleteLater()
+            items = [str(o).strip() for o in options if str(o).strip()][:5] if options else list(QUICK_REPLIES)
+            is_dyn = bool(dynamic and options)
+            for prompt in items:
+                chip = QPushButton(prompt)
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.setObjectName("ChipBtn")
+                if is_dyn:
+                    chip.setStyleSheet(
+                        "background: #581c87; color: #f3e8ff; border: 1px solid #a855f7;"
+                        " border-radius: 12px; padding: 5px 12px; font-weight: 700;"
+                    )
+                chip.clicked.connect(lambda _c, p=prompt: self._send_prompt(p))
+                self._qr_layout.addWidget(chip)
+            self._qr_layout.addStretch(1)
+
         # --- EventBus Sync ---
         def _on_bus_event(self, ev: Event) -> None:
-            if ev.type == EventType.STATUS_CHANGE:
+            if ev.type == EventType.QUICK_REPLIES:
+                ev_sid = ev.payload.get("session_id")
+                if self._current_session_id and ev_sid and ev_sid != self._current_session_id:
+                    return
+                opts = ev.payload.get("options") or []
+                self._set_quick_replies(opts, dynamic=bool(opts))
+            elif ev.type == EventType.STATUS_CHANGE:
                 st = str(ev.payload.get("state", "idle")).lower()
                 label = str(ev.payload.get("label", "") or "").strip()
-                if st in ("thinking", "working", "running", "executing"):
+                if st == "waiting_user":
+                    self.loading_lbl.setText(f"💬 {label or 'Waiting for your reply...'}")
+                    self.loading_lbl.setVisible(True)
+                    self.status_badge.setText(label or "Waiting for you...")
+                    self.rig.set_mood("waiting_user")
+                elif st == "loading_app":
+                    self.loading_lbl.setText(f"⏳ {label or 'Waiting for app to load...'}")
+                    self.loading_lbl.setVisible(True)
+                    self.status_badge.setText(label or "Loading app...")
+                    self.rig.set_mood("loading_app")
+                elif st in ("thinking", "working", "running", "executing"):
                     self.loading_lbl.setText(f"⏳ {label or 'Thinking...'}")
                     self.loading_lbl.setVisible(True)
                     self.status_badge.setText(label or "Working...")

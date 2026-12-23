@@ -347,6 +347,14 @@ def create_island_window(
             self.chat_scroll.setWidget(self.chat_container)
             lay.addWidget(self.chat_scroll, 1)
 
+            self._qr_bar = QWidget()
+            self._qr_bar.setStyleSheet("background: transparent;")
+            self._qr_layout = QHBoxLayout(self._qr_bar)
+            self._qr_layout.setContentsMargins(0, 0, 0, 0)
+            self._qr_layout.setSpacing(5)
+            self._qr_bar.setVisible(False)
+            lay.addWidget(self._qr_bar)
+
             inp_row = QHBoxLayout()
             inp_row.setSpacing(6)
             self.chat_input = QLineEdit()
@@ -878,12 +886,39 @@ def create_island_window(
             self.title_lbl.setText(preset.label)
             if subtitle is not None:
                 self.sub_lbl.setText(subtitle)
-            self.eq.set_state(mood in ("thinking", "working", "listening"), preset.accent_hex)
+            self.eq.set_state(mood in ("thinking", "working", "listening", "loading_app"), preset.accent_hex)
             if hold_seconds > 0:
                 self._auto_mood_revert_at = time.monotonic() + hold_seconds
             else:
                 self._auto_mood_revert_at = 0.0
             self.update()
+
+        def _set_quick_replies(self, options: list[str]) -> None:
+            while self._qr_layout.count():
+                item = self._qr_layout.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.deleteLater()
+            items = [str(o).strip() for o in options if str(o).strip()][:4]
+            if not items:
+                self._qr_bar.setVisible(False)
+                return
+            for opt in items:
+                btn = QPushButton(opt)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet(
+                    "background: rgba(88,28,135,230); color: #f3e8ff; border: 1px solid #a855f7;"
+                    " border-radius: 10px; padding: 3px 9px; font-size: 11px; font-weight: 700;"
+                )
+                btn.clicked.connect(lambda _c, text=opt: self._send_quick_reply(text))
+                self._qr_layout.addWidget(btn)
+            self._qr_layout.addStretch(1)
+            self._qr_bar.setVisible(True)
+
+        def _send_quick_reply(self, text: str) -> None:
+            self._set_quick_replies([])
+            self.chat_input.setText(text)
+            self._on_send_chat()
 
         def _autonomous_mood_tick(self) -> None:
             now = time.monotonic()
@@ -900,14 +935,23 @@ def create_island_window(
 
         def _on_bus_event(self, ev: Event) -> None:
             self._mark_interaction()
-            if ev.type == EventType.STATUS_CHANGE:
+            if ev.type == EventType.QUICK_REPLIES:
+                opts = ev.payload.get("options") or []
+                self._set_quick_replies(opts)
+                if opts:
+                    self._animate_expand(True)
+            elif ev.type == EventType.STATUS_CHANGE:
                 st = str(ev.payload.get("state", "idle")).lower()
                 label = str(ev.payload.get("label", "") or "").strip()
-                if st in ("working", "running", "executing", "recovering"):
+                if st in ("working", "running", "executing", "recovering", "loading_app"):
                     self._busy = True
                     self._collapse_for_task()
                 elif st in ("thinking", "alert"):
                     self._busy = True
+                elif st == "waiting_user":
+                    self._busy = False
+                    self._collapsed_for_task = False
+                    self._animate_expand(True)
                 elif st in ("idle", "celebrate", "sleepy"):
                     self._busy = False
                     self._restore_after_task()

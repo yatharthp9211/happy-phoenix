@@ -99,6 +99,66 @@ class TestBrainNativeToolLoop(unittest.TestCase):
         self.assertEqual(send_res, "Sent to Udisha")
         orch.whatsapp.confirm_and_send.assert_called_once()
 
+    def test_ask_user_quick_replies_and_resume_flow(self) -> None:
+        from phoenix_v2.daemon.event_bus import EventType
+        from phoenix_v2.ui.phoenix_rig import MOOD_PRESETS
+
+        self.assertIn("waiting_user", MOOD_PRESETS)
+        self.assertIn("loading_app", MOOD_PRESETS)
+
+        orch = self._make_orch()
+        events: list[tuple[EventType, dict]] = []
+        orch.bus.subscribe(EventType.STATUS_CHANGE, lambda ev: events.append((ev.type, ev.payload)))
+        orch.bus.subscribe(EventType.QUICK_REPLIES, lambda ev: events.append((ev.type, ev.payload)))
+
+        ask_msg = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_ask",
+                    "type": "function",
+                    "function": {
+                        "name": "ask_user",
+                        "arguments": '{"question": "Who should I message on WhatsApp?", "quick_replies": ["Udisha", "Aarav"]}',
+                    },
+                }
+            ],
+        }
+        orch.servers.chat_with_tools = MagicMock(
+            return_value=(
+                "",
+                [
+                    {
+                        "id": "call_ask",
+                        "name": "ask_user",
+                        "arguments": {
+                            "question": "Who should I message on WhatsApp?",
+                            "quick_replies": ["Udisha", "Aarav"],
+                        },
+                    }
+                ],
+                ask_msg,
+            )
+        )
+
+        reply = orch._brain_agent_call("sys", "send a hi on whatsapp")
+        self.assertEqual(reply, "Who should I message on WhatsApp?")
+        self.assertIsNotNone(orch._pending_clarification)
+        self.assertTrue(any(t == EventType.STATUS_CHANGE and p.get("state") == "waiting_user" for t, p in events))
+        self.assertTrue(any(t == EventType.QUICK_REPLIES and p.get("options") == ["Udisha", "Aarav"] for t, p in events))
+
+    def test_wait_for_app_emits_loading_app_mood(self) -> None:
+        from phoenix_v2.daemon.event_bus import EventType
+
+        orch = self._make_orch()
+        statuses: list[str] = []
+        orch.bus.subscribe(EventType.STATUS_CHANGE, lambda ev: statuses.append(str(ev.payload.get("state"))))
+        orch.executor._wait_and_focus_last_opened_app = MagicMock(return_value=True)
+        out = orch._dispatch_brain_tool("wait_for_app", {"app_name": "WhatsApp", "timeout_sec": 5})
+        self.assertIn("loaded and focused", out)
+        self.assertIn("loading_app", statuses)
+
 
 if __name__ == "__main__":
     unittest.main()

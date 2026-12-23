@@ -372,6 +372,11 @@ class BatchExecutor:
         if self.dry_run:
             return True
         want = (getattr(self, "_last_opened_app", "") or "").strip().lower()
+        if want:
+            self.bus.emit(
+                EventType.STATUS_CHANGE,
+                {"state": "loading_app", "label": f"Waiting for {want.title()} to load...", "color": "cyan"},
+            )
         deadline = time.time() + max_wait
         while time.time() < deadline:
             self._focus_last_opened_app_if_needed()
