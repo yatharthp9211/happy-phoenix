@@ -44,6 +44,26 @@ class TestUIAndRoutingRegressions(unittest.TestCase):
         self.assertNotIn("<script>", out)
         self.assertIn("&lt;script&gt;", out)
 
+    def test_latex_blackboard_matrices_and_sets(self) -> None:
+        sample = (
+            r"We have $f: \mathbb{R} \to \mathbb{R}$ with $x \in \mathbb{Z}$, $x \notin \emptyset$, "
+            r"and $A = \begin{pmatrix} 2 & 3 \\ 3 & 5 \end{pmatrix}$ so $\dfrac{1}{2} \implies \infty$."
+        )
+        out = render_markdown_latex_html(sample, dark=True)
+        self.assertIn("ℝ", out)
+        self.assertIn("ℤ", out)
+        self.assertIn("∈", out)
+        self.assertIn("∉", out)
+        self.assertIn("∅", out)
+        self.assertIn("⇒", out)
+        self.assertIn("∞", out)
+        self.assertNotIn(r"\mathbb", out)
+        self.assertNotIn("mathbbR", out)
+        self.assertNotIn("beginpmatrix", out)
+        self.assertNotIn(r"\dfrac", out)
+        self.assertIn("2", out)
+        self.assertIn("5", out)
+
 
 if __name__ == "__main__":
     unittest.main()
