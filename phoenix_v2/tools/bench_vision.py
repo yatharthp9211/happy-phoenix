@@ -170,6 +170,68 @@ def main(argv: Optional[list[str]] = None) -> int:
     som960 = draw_som_overlay(pil_img, boxes, mon_l, mon_t, mon_w, mon_h, max_width=960) if boxes else png960
     print(f"  Frame  : {mon_w}x{mon_h} -> {len(boxes)} UIA SoM boxes detected\n")
 
+    def _get_sys_ram_gb() -> tuple[float, float, float]:
+        """Return (used_gb, avail_gb, total_gb) via Win32 GlobalMemoryStatusEx."""
+        try:
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            st = MEMORYSTATUSEX()
+            st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                gb = 1024.0 ** 3
+                tot = st.ullTotalPhys / gb
+                avail = st.ullAvailPhys / gb
+                return (tot - avail, avail, tot)
+        except Exception:
+            pass
+        return (0.0, 0.0, 0.0)
+
+    def _get_proc_ram_mb(handle: Any) -> tuple[float, float]:
+        """Return (rss_mb, peak_rss_mb) for a Windows process handle via GetProcessMemoryInfo."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            pmc = PROCESS_MEMORY_COUNTERS()
+            pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+            if ctypes.windll.psapi.GetProcessMemoryInfo(int(handle), ctypes.byref(pmc), pmc.cb):
+                mb = 1024.0 ** 2
+                return (pmc.WorkingSetSize / mb, pmc.PeakWorkingSetSize / mb)
+        except Exception:
+            pass
+        return (0.0, 0.0)
+
+    sys_used0, sys_avail0, sys_tot = _get_sys_ram_gb()
+    if sys_tot > 0:
+        print(f"  [RAM 0]   System RAM before boot: {sys_used0:.2f} / {sys_tot:.2f} GB used ({sys_avail0:.2f} GB free)")
+
     cmd = [
         str(server_path),
         "-m", str(model_path),
@@ -202,7 +264,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 pass
             print(f"[FAIL] Cold boot failed ({status}):\n{err_tail}")
             return 1
-        print(f"  [BOOT]    Cold load ready in {boot_ms / 1000.0:.2f} s ({boot_ms:.0f} ms)")
+        rss_b, peak_b = _get_proc_ram_mb(proc._handle)
+        print(f"  [BOOT]    Cold load ready in {boot_ms / 1000.0:.2f} s ({boot_ms:.0f} ms) | RSS={rss_b:.0f} MB (peak={peak_b:.0f} MB)")
 
         # Test 1: Set-of-Mark pick at 640px (fast click tier)
         max_id = max(1, len(boxes))
@@ -212,27 +275,35 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         r1 = _call_vision(base_url, som640, som_sys, "Target UI element to click: close or minimize button", max_tokens=16)
         p1 = parse_box_number(r1["text"], max_id=max_id)
+        rss1, peak1 = _get_proc_ram_mb(proc._handle)
         print(
             f"  [SoM 640] wall={r1['wall_ms']/1000:.2f}s | prefill={r1['prompt_ms']/1000:.2f}s ({r1['prompt_n']} tok, {r1['prompt_tps']:.1f} t/s) "
-            f"| decode={r1['pred_ms']/1000:.2f}s ({r1['pred_n']} tok, {r1['pred_tps']:.1f} t/s) | raw={r1['text']!r} -> box=#{p1}"
+            f"| decode={r1['pred_ms']/1000:.2f}s ({r1['pred_n']} tok, {r1['pred_tps']:.1f} t/s) | raw={r1['text']!r} -> box=#{p1} | RSS={rss1:.0f} MB"
         )
 
         # Test 2: Set-of-Mark pick at 960px (high-res click tier)
         r2 = _call_vision(base_url, som960, som_sys, "Target UI element to click: close or minimize button", max_tokens=16)
         p2 = parse_box_number(r2["text"], max_id=max_id)
+        rss2, peak2 = _get_proc_ram_mb(proc._handle)
         print(
             f"  [SoM 960] wall={r2['wall_ms']/1000:.2f}s | prefill={r2['prompt_ms']/1000:.2f}s ({r2['prompt_n']} tok, {r2['prompt_tps']:.1f} t/s) "
-            f"| decode={r2['pred_ms']/1000:.2f}s ({r2['pred_n']} tok, {r2['pred_tps']:.1f} t/s) | raw={r2['text']!r} -> box=#{p2}"
+            f"| decode={r2['pred_ms']/1000:.2f}s ({r2['pred_n']} tok, {r2['pred_tps']:.1f} t/s) | raw={r2['text']!r} -> box=#{p2} | RSS={rss2:.0f} MB"
         )
 
         # Test 3: Visual screen_read at 960px
         read_sys = "You are a concise Windows screen reader. State clearly what window/content is visible in 2 short sentences."
         r3 = _call_vision(base_url, png960, read_sys, "What is currently visible on this screen?", max_tokens=100)
+        rss3, peak3 = _get_proc_ram_mb(proc._handle)
+        sys_used1, sys_avail1, _ = _get_sys_ram_gb()
         print(
             f"  [READ960] wall={r3['wall_ms']/1000:.2f}s | prefill={r3['prompt_ms']/1000:.2f}s ({r3['prompt_n']} tok, {r3['prompt_tps']:.1f} t/s) "
-            f"| decode={r3['pred_ms']/1000:.2f}s ({r3['pred_n']} tok, {r3['pred_tps']:.1f} t/s)"
+            f"| decode={r3['pred_ms']/1000:.2f}s ({r3['pred_n']} tok, {r3['pred_tps']:.1f} t/s) | RSS={rss3:.0f} MB"
         )
         print(f"            output: {r3['text'][:220]}")
+        print(
+            f"  [RAM END] Vision process peak RSS={peak3:.0f} MB ({peak3/1024:.2f} GB) "
+            f"| System RAM: {sys_used1:.2f} / {sys_tot:.2f} GB used ({sys_avail1:.2f} GB free, delta={sys_used1 - sys_used0:+.2f} GB)"
+        )
         return 0
     finally:
         if proc.poll() is None:

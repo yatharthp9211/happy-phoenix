@@ -148,7 +148,7 @@ class PhoenixConfig:
     brain_ctx: int = int(os.environ.get("PHOENIX_BRAIN_CTX", "16384"))
     vision_ctx: int = int(os.environ.get("PHOENIX_VISION_CTX", "4096"))
     brain_ngl: int = int(os.environ.get("PHOENIX_GPU_LAYERS", "99"))
-    vision_threads: int = int(os.environ.get("PHOENIX_VISION_THREADS", "8"))
+    vision_threads: int = int(os.environ.get("PHOENIX_VISION_THREADS", str(max(4, (os.cpu_count() or 8) - 2))))
     require_gpu: bool = os.environ.get("PHOENIX_REQUIRE_GPU", "1") != "0"
 
     needle_min_confidence: float = float(os.environ.get("PHOENIX_NEEDLE_CONF", "0.15"))

@@ -59,32 +59,32 @@ def parse_box_number(reply: str, max_id: int) -> Optional[int]:
 
 
 def parse_normalized_click(reply: str) -> Optional[tuple[float, float]]:
-    """Extract normalized (x, y) floats in [0.0, 1.0] from `click at 0.xxx 0.yyy` without regex."""
+    """Extract (x, y) in [0.0, 1.0] from either decimal `0.xxx 0.yyy` or Qwen3-VL `0..1000` coords without regex."""
     low = (reply or "").strip().lower()
     if not low or "not_found" in low or "vision_unavailable" in low:
         return None
-    floats: list[float] = []
+    nums: list[float] = []
     cur: list[str] = []
     for ch in low:
         if ch.isdigit() or (ch == "." and cur and "." not in cur):
             cur.append(ch)
         elif cur:
             try:
-                val = float("".join(cur))
-                if 0.0 <= val <= 1.0:
-                    floats.append(val)
+                nums.append(float("".join(cur)))
             except ValueError:
                 pass
             cur = []
     if cur:
         try:
-            val = float("".join(cur))
-            if 0.0 <= val <= 1.0:
-                floats.append(val)
+            nums.append(float("".join(cur)))
         except ValueError:
             pass
-    if len(floats) >= 2:
-        return (floats[0], floats[1])
+    if len(nums) >= 2:
+        x, y = nums[0], nums[1]
+        if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0:
+            return (x, y)
+        if 0.0 <= x <= 1000.0 and 0.0 <= y <= 1000.0:
+            return (x / 1000.0, y / 1000.0)
     return None
 
 
