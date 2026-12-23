@@ -470,6 +470,10 @@ class PhoenixOrchestrator:
                 intent.contact = resolved_c
             else:
                 intent = None
+        if intent is None and route == "SCREEN_READ":
+            from phoenix_v2.brain.intent_router import TurnIntent
+
+            intent = TurnIntent(kind="screen_read", query=text, confidence=conf)
         if intent is None:
             # Semantic pronoun follow-up check (no regex): if user says e.g. "send her" / "reply her" / "dm him"
             words = text.lower().split()

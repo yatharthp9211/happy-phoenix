@@ -112,6 +112,17 @@ class EmbeddingTurnRouter:
             "press win + ctrl + s",
             "press ctrl + c",
         ],
+        "SCREEN_READ": [
+            "solve the question on screen and explain how",
+            "tell me the answer of the question on my screen",
+            "read my screen and explain what is shown",
+            "what is on my screen right now",
+            "look at my screen and help me solve this",
+            "solve this problem shown on my screen",
+            "is voice access turned on right now",
+            "what error is displayed on my screen",
+            "summarize what is open on my screen",
+        ],
         "MULTI_STEP_TASK": [
             "search for best mechanical keyboards in a new browser tab",
             "search for a topic in a new tab, then open notepad and type my revision note",

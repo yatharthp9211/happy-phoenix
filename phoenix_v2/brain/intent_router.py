@@ -537,8 +537,6 @@ class TurnIntentRouter:
             if "notif" in low:
                 return TurnIntent(kind="check_notifications", confidence=conf)
             q = str(args.get("question") or "").strip(" '\" ") or raw
-            if any(k in low for k in ("screen", "screeen", "seeing", "visible", "displayed", "looking at")):
-                return TurnIntent(kind="screen_read", query=q, confidence=conf)
-            return None
+            return TurnIntent(kind="screen_read", query=q, confidence=conf)
 
         return None
