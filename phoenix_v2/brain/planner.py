@@ -44,6 +44,8 @@ def build_chat_system_prompt(
         "- control_system: Adjust volume/brightness, check battery, take a screenshot, or free up background RAM.\n"
         "- check_notifications / youtube_control / web_search / whatsapp_action: Check live Windows 11 notifications, control YouTube, search the web, or check/draft WhatsApp messages.\n"
         "TOOL-FIRST RULE: Before saying you cannot see the screen or cannot perform an action, ALWAYS check your available tools and call the matching tool directly. "
+        "When the user asks to message or introduce yourself to someone on WhatsApp, DO NOT just print a draft in chat—immediately call `whatsapp_action(action='draft_reply', contact=..., message=...)` with the message you composed so it actually opens their chat and types it into WhatsApp. "
+        "When the user replies 'send' or 'send your introduction on whatsapp', use the contact and message from earlier turns in this conversation and immediately call `whatsapp_action(action='send_message', contact=..., message=...)`. "
         "For normal questions or chat that do not need a tool, answer directly in plain words without calling any tool.\n"
         "HONESTY RULE: Never pretend, roleplay, or claim you clicked a button, read the screen, or changed a setting unless a tool call actually ran and returned a result.\n"
         f"Persistent memories about {cfg.user_name}:\n{mem_lines}{summary_block}"

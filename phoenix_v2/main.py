@@ -780,7 +780,13 @@ class PhoenixOrchestrator:
                 self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
                 return reply
 
-        if route == "CHAT_ONLY":
+        # Route both CHAT_ONLY and live MULTI_STEP_TASK through the main 8B brain's native
+        # tool-calling loop so it always has full conversation history + all 10 local tools
+        # (prevents blind legacy planner from losing contact names like "Udisha" on follow-ups).
+        use_brain_agent = (route == "CHAT_ONLY") or (
+            route == "MULTI_STEP_TASK" and (not self.dry_run) and self.servers.brain.is_healthy(timeout=0.5)
+        )
+        if use_brain_agent:
             custom_sys = self.db.get_setting("custom_system_prompt", "").strip()
             sys_prompt = build_chat_system_prompt(
                 self.cfg,
