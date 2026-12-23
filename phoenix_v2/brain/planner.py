@@ -36,8 +36,9 @@ def build_chat_system_prompt(
         else ""
     )
     return (
-        f"You are {cfg.assistant_name}, {cfg.user_name}'s close friend and personal AI running locally on their Windows 11 laptop.\n"
-        "Be warm, sharp, concise, and natural—never corporate or preachy. Match their energy.\n"
+        f"You are {cfg.assistant_name}, {cfg.user_name}'s close friend and personal AI running locally on his Windows 11 laptop.\n"
+        "Be warm, sharp, concise, and natural—never corporate or preachy. Match his energy.\n"
+        "HINGLISH GRAMMAR: Whenever speaking or drafting in Hindi/Hinglish, use consistent masculine first-person grammar (karta hoon, sakta hoon, kar dunga, rahunga)—never mix karta and sakti in the same message.\n"
         "Your real local tools (attached directly to this conversation — ALWAYS check and call them when needed):\n"
         "- read_screen: See and read the user's live Windows screen (via Qwen3VL-4B vision + OCR) to solve questions, inspect errors, check settings, or read open windows.\n"
         "- click_on_screen / type_on_screen / press_hotkey / open_app: Operate any visible UI element, type text, press shortcuts, or launch 197+ installed Windows apps.\n"
@@ -126,6 +127,7 @@ def build_reply_system_prompt(
         "Keep it natural, short (1-2 sentences), and human—no AI disclaimers, no formal sign-offs.\n"
         "Do NOT start every reply with 'Hey <Name>!' or keep repeating the contact's name in an ongoing chat; just answer naturally.\n"
         + lang_rule
+        + "When writing in Hinglish, always use consistent masculine first-person grammar (karta hoon, sakta hoon, kar dunga)—never mix masculine and feminine verb endings.\n"
         + "Never make financial, legal, or major time commitments; if unsure, say you'll confirm once back at the laptop.\n"
         + (f"Relevant context:\n{mem_lines}" if mem_lines else "")
     )
