@@ -324,6 +324,8 @@ class TurnIntentRouter:
         if name == "check_unread_whatsapp":
             if any(k in low for k in ("whatsapp", "whtsapp", "whatsaap", "unread", "chat", "chats", "message", "messages", "msg")):
                 return TurnIntent(kind="check_unread_whatsapp", confidence=conf)
+            if "notif" in low:
+                return TurnIntent(kind="check_notifications", confidence=conf)
             return None
 
         if name == "gemini_chat" and "gemini" in low:

@@ -435,6 +435,81 @@ class DualServerManager:
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"].strip()
 
+    def vision_pick_som_box(
+        self,
+        annotated_image_bytes: bytes,
+        target_description: str,
+        max_id: int,
+        timeout: float = 45.0,
+    ) -> Optional[int]:
+        """Ask Liquid-Fusion-VL-2B to pick a single numbered Set-of-Mark box (1..max_id)."""
+        if max_id <= 0 or not self.ensure_vision():
+            return None
+        from phoenix_v2.hands.vision_som import parse_box_number
+
+        b64 = base64.b64encode(annotated_image_bytes).decode("ascii")
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a Windows desktop UI selector. The screenshot has red boxes with yellow "
+                    f"numbered tags from 1 to {max_id}. Reply with ONLY the single integer box number "
+                    "that matches the user's target UI element, or 0 if not visible. No words."
+                ),
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": f"Target UI element to click: {target_description}"},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                ],
+            },
+        ]
+        r = requests.post(
+            f"{self.vision.base_url}/v1/chat/completions",
+            json={"messages": messages, "temperature": 0.0, "max_tokens": 16, "stream": False},
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        txt = r.json()["choices"][0]["message"]["content"].strip()
+        return parse_box_number(txt, max_id=max_id)
+
+    def vision_describe(
+        self,
+        image_bytes: bytes,
+        prompt: str,
+        max_tokens: int = 280,
+        timeout: float = 60.0,
+    ) -> str:
+        """Read visual screen state, math equations, diagrams, or toggle states via Liquid-Fusion-VL-2B."""
+        if not self.ensure_vision():
+            return "VISION_UNAVAILABLE"
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a concise, accurate Windows screen reader. Report exactly what is visible: "
+                    "exact equations/fractions/options, toggle states (On vs Off), active buttons, or error text. "
+                    "Never invent text or guess details that aren't visible."
+                ),
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                ],
+            },
+        ]
+        r = requests.post(
+            f"{self.vision.base_url}/v1/chat/completions",
+            json={"messages": messages, "temperature": 0.0, "max_tokens": max_tokens, "stream": False},
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"].strip()
+
     def shutdown(self) -> None:
         self.brain.stop()
         self.vision.stop()

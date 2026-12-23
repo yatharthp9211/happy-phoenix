@@ -165,27 +165,22 @@ class PhoenixOrchestrator:
         return ""
 
     def _vision_click_fallback(self, target: str) -> str:
-        """Visual click fallback: fast 22 MB Mirage CPU OCR first, then Liquid-Fusion-VL-2B."""
+        """Tier-2 Mirage CPU OCR click, then Tier-3 Liquid-Fusion-VL-2B Set-of-Mark click."""
         mirage_hit = self.mirage.click_text(target)
         if mirage_hit:
             return mirage_hit
         try:
-            import mss  # type: ignore
-            from PIL import Image  # type: ignore
+            from phoenix_v2.hands.vision_som import click_via_lfv_som
 
-            with exclude_self_windows_during_capture():
-                with mss.mss() as sct:
-                    raw = sct.grab(sct.monitors[1])
-                img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                img.thumbnail((1280, 1280))
-                buf = io.BytesIO()
-                img.save(buf, format="PNG")
-                return self.servers.vision_ground(buf.getvalue(), target)
+            som_hit = click_via_lfv_som(self.servers, target, dry_run=self.dry_run)
+            if som_hit:
+                return som_hit
+            return f"NOT_FOUND: {target}"
         except Exception as exc:
             return f"VISION_FALLBACK_ERROR: {exc}"
 
-    def _capture_universal_screen_context(self) -> str:
-        """Capture active non-Phoenix window title + Mirage CPU OCR text (+ vision sidecar if OCR is sparse)."""
+    def _capture_universal_screen_context(self, user_question: str = "") -> str:
+        """Capture visible window title + Mirage CPU OCR + Liquid-Fusion-VL-2B when visual/math/state detail is needed."""
         parts: list[str] = []
         try:
             _, top_title = self.agent_desktop._get_top_visible_non_phoenix_window()
@@ -200,24 +195,29 @@ class PhoenixOrchestrator:
             ocr_text = ""
         if ocr_text:
             parts.append(f"Visible screen text (OCR):\n{ocr_text}")
-        elif (not self.dry_run) and self.cfg.vision_model_path:
-            try:
-                import mss  # type: ignore
-                from PIL import Image  # type: ignore
 
-                with exclude_self_windows_during_capture():
-                    with mss.mss() as sct:
-                        raw = sct.grab(sct.monitors[1])
-                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                    img.thumbnail((1280, 1280))
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    vis = self.servers.vision_ground(
-                        buf.getvalue(),
-                        "Transcribe all visible text, questions, equations, and answer options on this screen clearly.",
+        q_low = (user_question or "").lower()
+        _VISUAL_CUES = (
+            "question", "solve", "answer", "math", "equation", "formula", "graph", "diagram",
+            "image", "photo", "picture", "color", "icon", "button", "toggle", "switch",
+            "turned on", "turned off", "on or off", "selected", "checked", "what is on", "see the screen",
+        )
+        needs_vlm = (len(ocr_text) < 60) or any(c in q_low for c in _VISUAL_CUES)
+        if needs_vlm and (not self.dry_run) and self.cfg.vision_model_path:
+            try:
+                from phoenix_v2.hands.vision_som import capture_downscaled_screen_png
+
+                png_bytes, _, _, _, _, _ = capture_downscaled_screen_png(max_width=960)
+                if png_bytes:
+                    vlm_prompt = (
+                        f"The user asks: {user_question}\n"
+                        "Transcribe any visible question/equations/options and describe relevant UI states (e.g. On/Off toggles, highlighted buttons) accurately."
+                        if user_question
+                        else "Transcribe all visible text, questions, equations, options, and On/Off toggle states on this screen."
                     )
+                    vis = self.servers.vision_describe(png_bytes, vlm_prompt, max_tokens=280)
                     if vis and not str(vis).startswith(("VISION_", "[OFFLINE")):
-                        parts.append(f"Visual screen reading:\n{vis}")
+                        parts.append(f"Visual screen reading (Liquid-Fusion-VL-2B):\n{vis}")
             except Exception:
                 pass
         return "\n\n".join(parts)
@@ -578,6 +578,11 @@ class PhoenixOrchestrator:
                     )
                     if not hit and not is_ord_click:
                         hit = self.mirage.click_text(target) or self.uia.find_and_click_element(target)
+                    if not hit and not is_ord_click and self.cfg.vision_model_path:
+                        from phoenix_v2.hands.vision_som import click_via_lfv_som
+
+                        self.bus.emit(EventType.STATUS_CHANGE, {"state": "working", "label": "Visual fallback (LFV-2B)...", "color": "amber"})
+                        hit = click_via_lfv_som(self.servers, target, dry_run=self.dry_run)
                     reply = hit if hit else f"Could not find '{target}' on the current screen."
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
                 self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "SCREEN_ACTION", "session_id": session_id, "conf": intent.confidence})
@@ -589,7 +594,7 @@ class PhoenixOrchestrator:
                 if self.dry_run:
                     reply = f"[DRY_RUN] Read screen to answer: {intent.query or text}"
                 else:
-                    screen_ctx = self._capture_universal_screen_context()
+                    screen_ctx = self._capture_universal_screen_context(user_question=text)
                     if not screen_ctx:
                         reply = "I couldn't read any clear text from your current screen."
                     else:

@@ -147,6 +147,25 @@ def main() -> int:
         return f"{msg} | {s_out}"
     results.append(_run_check("executor:wait_and_search", _check_batch_helpers))
 
+    # 5b. Set-of-Mark LFV-2B overlay & zero-regex response parsing
+    def _check_som_helpers() -> str:
+        from PIL import Image
+        from phoenix_v2.hands.vision_som import SomBox, draw_som_overlay, parse_box_number, parse_normalized_click
+
+        if parse_box_number("Box #14", max_id=20) != 14:
+            raise AssertionError("parse_box_number failed")
+        if parse_box_number("0", max_id=20) is not None:
+            raise AssertionError("0 should return None")
+        if parse_normalized_click("click at 0.425 0.610") != (0.425, 0.61):
+            raise AssertionError("parse_normalized_click failed")
+        img = Image.new("RGB", (1920, 1080), (20, 24, 30))
+        boxes = [SomBox(1, 100, 100, 260, 160, "Voice access", "ToggleSwitchControl")]
+        png = draw_som_overlay(img, boxes, 0, 0, 1920, 1080, max_width=960)
+        if not png.startswith(b"\x89PNG"):
+            raise AssertionError("overlay did not produce PNG")
+        return f"overlay_png={len(png)}B parse=OK"
+    results.append(_run_check("vision:som_annotate_parse", _check_som_helpers))
+
     # 6. Optional read-only live desktop checks
     if args.live:
         def _check_live_zorder() -> str:
