@@ -135,7 +135,7 @@ class PinnedAppsWorkflowPack:
                 pyautogui.press("enter")
             return SkillPackResult(True, True, f"[{self.name}] Opened {app_name} and sent prompt", self.name)
 
-        # 2. Spotify: "play believer on spotify" (uses Ctrl+L search in Spotify)
+        # 2. Spotify: "play believer on spotify" (uses Ctrl+L search + Top Result Play button)
         m = self._SPOTIFY_PLAY_RE.match(s)
         if m:
             song = m.group(1).strip()
@@ -146,19 +146,38 @@ class PinnedAppsWorkflowPack:
                 return SkillPackResult(
                     True,
                     True,
-                    f"[DRY_RUN][{self.name}] {launch_msg} -> Ctrl+L '{song}' + Enter",
+                    f"[DRY_RUN][{self.name}] {launch_msg} -> Ctrl+L '{song}' + Enter + Play",
                     self.name,
                 )
             if pyautogui:
-                time.sleep(1.2)
+                time.sleep(1.0)
                 pyautogui.hotkey("ctrl", "l")
                 time.sleep(0.35)
                 pyautogui.hotkey("ctrl", "a")
                 time.sleep(0.1)
                 pyautogui.write(song, interval=0.02)
-                time.sleep(0.55)
+                time.sleep(0.45)
                 pyautogui.press("enter")
-            return SkillPackResult(True, True, f"[{self.name}] Searched & queued '{song}' on Spotify via Ctrl+L", self.name)
+                time.sleep(1.35)
+                # On Spotify Search Results, the Top Result hero card has a large Play button
+                # on the right side of the card (~67.5% x, ~18.5% y of the Spotify window).
+                try:
+                    import ctypes
+                    import ctypes.wintypes as wt
+
+                    user32 = ctypes.windll.user32
+                    hwnd = user32.GetForegroundWindow()
+                    rect = wt.RECT()
+                    if hwnd and user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        win_w = rect.right - rect.left
+                        win_h = rect.bottom - rect.top
+                        if win_w > 600 and win_h > 400:
+                            px = rect.left + int(round(win_w * 0.675))
+                            py = rect.top + int(round(win_h * 0.185))
+                            pyautogui.click(px, py)
+                except Exception:
+                    pass
+            return SkillPackResult(True, True, f"[{self.name}] Playing '{song}' on Spotify (Ctrl+L -> Top Result Play)", self.name)
 
         # 3. Notepad: "write <text> in notepad"
         m = self._NOTEPAD_WRITE_RE.match(s)

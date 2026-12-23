@@ -1274,8 +1274,8 @@ class PhoenixOrchestrator:
         self.bus.emit(EventType.ASSISTANT_STREAM_END, {"text": full_text, "session_id": session_id}, source="brain")
         return full_text
 
-    def _play_spotify_track_on_screen(self, target: str) -> Optional[str]:
-        """Hover over a Spotify song row so the left track-number becomes Play, then click Play."""
+    def _play_spotify_track_on_screen(self, target: str, from_search: bool = False) -> Optional[str]:
+        """Play a Spotify track: Top Result Play button on Search Results, or hover->left Play icon in playlists."""
         clean = (target or "").strip()
         if not clean:
             return None
@@ -1285,25 +1285,46 @@ class PhoenixOrchestrator:
         except ImportError:
             pyautogui = None
 
-        # 1. Locate exact song-title bounding box via Mirage OCR
+        # Search Results layout: Top Result hero card has a big white Play button on the right (~67.5% x, ~18.5% y)
+        if from_search:
+            if self.agent_desktop.available:
+                hit = self.agent_desktop.find_and_click(f"Play {clean}", julia=self.julia)
+                if hit:
+                    return hit
+            if pyautogui is not None:
+                try:
+                    import ctypes
+                    import ctypes.wintypes as wt
+
+                    user32 = ctypes.windll.user32
+                    hwnd = user32.GetForegroundWindow()
+                    rect = wt.RECT()
+                    if hwnd and user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        win_w = rect.right - rect.left
+                        win_h = rect.bottom - rect.top
+                        if win_w > 600 and win_h > 400:
+                            px = rect.left + int(round(win_w * 0.675))
+                            py = rect.top + int(round(win_h * 0.185))
+                            pyautogui.click(px, py)
+                            return f"Clicked Spotify Top Result Play button at ({px}, {py})"
+                except Exception:
+                    pass
+
+        # Playlist / tracklist layout: hover over song title -> track number on left becomes Play -> slide left & click
         loc = self.mirage.locate_text_screen_rect(clean)
         if loc and pyautogui is not None:
             matched_str, sx1, sy1, sx2, sy2, mon_w, ratio = loc
             cx = (sx1 + sx2) // 2
             cy = (sy1 + sy2) // 2
-            # Move onto the song row so Spotify reveals the Play button on the left track-number column
             pyautogui.moveTo(cx, cy, duration=0.12)
             time.sleep(0.22)
-            # Track-number / Play icon sits ~76px left of the song title start (scaled to monitor width)
             scale = float(mon_w) / 1920.0 if mon_w > 0 else 1.0
             play_x = max(12, sx1 - int(round(76.0 * scale)))
-            # Move horizontally along the same row so hover stays active, then click Play
             pyautogui.moveTo(play_x, cy, duration=0.08)
             time.sleep(0.08)
             pyautogui.click(play_x, cy)
-            return f"Hovered '{matched_str}' and clicked Spotify Play button at ({play_x}, {cy}) [match={ratio:.2f}]"
+            return f"Hovered '{matched_str}' and clicked Spotify left Play icon at ({play_x}, {cy}) [match={ratio:.2f}]"
 
-        # 2. Accessibility fallback: click Spotify's 'Play <song>' button directly if exposed
         if self.agent_desktop.available:
             hit = self.agent_desktop.find_and_click(f"Play {clean}", julia=self.julia)
             if hit:
@@ -1444,8 +1465,8 @@ class PhoenixOrchestrator:
                 _time.sleep(0.55)
                 self.executor._do_hotkey("enter")
                 if action == "play":
-                    _time.sleep(1.2)
-                    sp_hit = self._play_spotify_track_on_screen(query)
+                    _time.sleep(1.35)
+                    sp_hit = self._play_spotify_track_on_screen(query, from_search=True)
                     if sp_hit:
                         return f"Searched '{query}' in Spotify (Ctrl+L) -> {sp_hit}"
                 return f"Searched '{query}' in Spotify using Ctrl+L."

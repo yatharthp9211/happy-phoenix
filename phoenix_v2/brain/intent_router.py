@@ -362,6 +362,20 @@ class TurnIntentRouter:
             act = str(args.get("action") or "").strip().lower()
             val_s = str(args.get("value") or "").strip()
             has_yt = ("youtube" in low) or (" yt" in low) or low.startswith("yt ")
+            has_spotify = "spotify" in low
+            spotify_fg = False
+            if not has_yt:
+                try:
+                    from phoenix_v2.daemon.windows_sense import get_foreground_window_info
+                    fg = get_foreground_window_info()
+                    spotify_fg = (
+                        "spotify" in str(fg.get("process_name", "")).lower()
+                        or "spotify" in str(fg.get("title", "")).lower()
+                    )
+                except Exception:
+                    spotify_fg = False
+            if has_spotify or (spotify_fg and not has_yt):
+                return None
             yt_only_phrases = (
                 "skip ad", "skip the ad", "captions", "subtitles", "theater", "theatre",
                 "fullscreen", "full screen", "rewind", "fast forward", "playback speed",
