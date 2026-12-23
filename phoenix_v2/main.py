@@ -630,10 +630,12 @@ class PhoenixOrchestrator:
                         sys_prompt = (
                             f"You are {self.cfg.assistant_name}, {self.cfg.user_name}'s sharp local AI assistant. "
                             "Answer the user's request directly using the captured screen content below. "
-                            "If it is a math/physics/chemistry/coding question with options (A/B/C/D), solve it carefully step-by-step and state the final option clearly."
+                            "If it is a math/physics/chemistry/coding question with options (A/B/C/D), solve it cleanly "
+                            "step-by-step and state the final option clearly. Keep your internal reasoning concise and "
+                            "avoid repeating calculations."
                         )
                         user_prompt = f"User request: {text}\n\n{screen_ctx}"
-                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=2048, enable_thinking=True)
+                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=4096, enable_thinking=True)
                         if not (reply or "").strip():
                             reply = "I read the screen, but the brain returned an empty answer. Try asking again with the question clearly visible."
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)

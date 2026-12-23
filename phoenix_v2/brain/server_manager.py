@@ -353,6 +353,41 @@ class DualServerManager:
         if not content:
             reasoning = (msg.get("reasoning_content") or "").strip()
             if reasoning:
+                # Model exhausted max_tokens inside <think>; synthesize a clean final answer
+                # instead of dumping raw unfinished scratchpad monologue to the user.
+                try:
+                    fin_msgs = list(messages) + [
+                        {
+                            "role": "assistant",
+                            "content": f"Draft scratchpad:\n{reasoning[-3500:]}",
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                "Finish the final step if needed and present only the clean, "
+                                "concise final answer clearly. Do not repeat the scratchpad."
+                            ),
+                        },
+                    ]
+                    fin_payload: dict[str, Any] = {
+                        "messages": fin_msgs,
+                        "temperature": 0.1,
+                        "max_tokens": 512,
+                        "stream": False,
+                        "chat_template_kwargs": {"enable_thinking": False},
+                    }
+                    fr = requests.post(
+                        f"{self.brain.base_url}/v1/chat/completions",
+                        json=fin_payload,
+                        timeout=60,
+                    )
+                    fr.raise_for_status()
+                    fr.encoding = "utf-8"
+                    fin_content = (fr.json()["choices"][0]["message"].get("content") or "").strip()
+                    if fin_content:
+                        return fin_content
+                except Exception:
+                    pass
                 content = reasoning
         return content
 
