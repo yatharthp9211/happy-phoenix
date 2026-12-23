@@ -307,8 +307,13 @@ class DualServerManager:
         r.raise_for_status()
         r.encoding = "utf-8"
         data = r.json()
-        content = data["choices"][0]["message"].get("content") or ""
-        return content.strip()
+        msg = data["choices"][0]["message"]
+        content = (msg.get("content") or "").strip()
+        if not content:
+            reasoning = (msg.get("reasoning_content") or "").strip()
+            if reasoning:
+                content = reasoning
+        return content
 
     def chat_stream(
         self,

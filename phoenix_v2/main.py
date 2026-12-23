@@ -604,7 +604,9 @@ class PhoenixOrchestrator:
                             "If it is a math/physics/chemistry/coding question with options (A/B/C/D), solve it carefully step-by-step and state the final option clearly."
                         )
                         user_prompt = f"User request: {text}\n\n{screen_ctx}"
-                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=700, enable_thinking=True)
+                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=900, enable_thinking=False)
+                        if not (reply or "").strip():
+                            reply = "I read the screen, but the brain returned an empty answer. Try asking again with the question clearly visible."
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
                 self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "SCREEN_READ", "session_id": session_id, "conf": intent.confidence})
                 self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
