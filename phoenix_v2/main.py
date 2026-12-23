@@ -1254,15 +1254,13 @@ class PhoenixOrchestrator:
                 return f"{res.status}: {res.observation}"
 
             if name == "check_notifications":
-                recent = self.notifs.recent(limit=10)
-                if not recent:
-                    return "No recent notifications captured."
-                return "\n".join(f"- [{n.app}] {n.title}: {n.body}" for n in recent)
+                summary = self.notifs.read_recent_summary()
+                return summary if summary else "No recent notifications captured."
 
             if name == "youtube_control":
                 action = str(args.get("action") or "open").strip().lower()
                 query = str(args.get("query") or "").strip()
-                return str(self.youtube.run_action(action, query=query))
+                return str(self.youtube.execute_action(action, query=query))
 
             if name == "web_search":
                 query = str(args.get("query") or "").strip()
@@ -1277,14 +1275,49 @@ class PhoenixOrchestrator:
                 contact = str(args.get("contact") or "").strip()
                 message = str(args.get("message") or "").strip()
                 if action == "check_unread":
-                    unread = self.whatsapp.list_unread_chats()
-                    return f"Unread WhatsApp chats: {unread}" if unread else "No unread WhatsApp chats found."
+                    screen_text = self.whatsapp.read_unread_chats(self.mirage, max_chars=2200)
+                    return screen_text if screen_text else "No unread WhatsApp chats found."
                 if action == "read_chat" and contact:
-                    msgs = self.whatsapp.read_recent_messages(contact)
-                    return f"Recent messages from {contact}: {msgs}" if msgs else f"Could not read messages from {contact}."
+                    open_out = self.whatsapp.open_and_select_chat(contact)
+                    if open_out.startswith("ABORTED:"):
+                        return open_out
+                    live_chat = self.whatsapp.read_chat_context()
+                    return f"{open_out}\n{live_chat}" if live_chat else open_out
                 if action == "draft_reply" and contact:
-                    self.db.add_approval(f"whatsapp:{contact}", message or "(draft)", "Brain-requested WhatsApp draft")
-                    return f"Drafted reply to {contact} for approval: '{message}'."
+                    open_out = self.whatsapp.open_and_select_chat(contact)
+                    if open_out.startswith("ABORTED:"):
+                        return open_out
+                    if not message:
+                        return f"{open_out}. (No message text provided to draft.)"
+                    draft_out = self.whatsapp.type_draft(message, send=False)
+                    if draft_out.startswith("ABORTED:"):
+                        return draft_out
+                    approval = self.db.create_approval(
+                        kind="message_reply",
+                        target=f"whatsapp:{contact}",
+                        proposed_content=message,
+                        risk_reason=f"Confirm sending WhatsApp message to {contact}",
+                        context={"sender": contact, "app": "whatsapp", "typed_in_app": True},
+                    )
+                    self.bus.emit(EventType.APPROVAL_REQUIRED, approval)
+                    return f"{open_out}. Typed draft \"{message}\" into WhatsApp — check Approvals to Send or Deny."
+                if action == "send_message" and contact:
+                    pending = self.db.list_pending_approvals()
+                    match_appr = next(
+                        (a for a in pending if str(a.get("target", "")).lower() == f"whatsapp:{contact.lower()}"),
+                        None,
+                    )
+                    if match_appr is not None:
+                        final_txt = message or match_appr["proposed_content"]
+                        send_out = self.whatsapp.confirm_and_send(contact, final_txt, edited=bool(message and message != match_appr["proposed_content"]), typed_in_app=True)
+                        self.db.resolve_approval(match_appr["id"], "APPROVED", final_txt)
+                        return send_out
+                    open_out = self.whatsapp.open_and_select_chat(contact)
+                    if open_out.startswith("ABORTED:"):
+                        return open_out
+                    if not message:
+                        return f"{open_out}. (No message text provided to send.)"
+                    return self.whatsapp.type_draft(message, send=True)
                 return "Error: missing contact for WhatsApp action."
 
             return f"Unknown tool: {name}"

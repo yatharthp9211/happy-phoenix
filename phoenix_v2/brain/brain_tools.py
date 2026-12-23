@@ -221,22 +221,29 @@ BRAIN_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "whatsapp_action",
-            "description": "Check unread WhatsApp chats or read/draft a message to a named contact.",
+            "description": (
+                "Operate WhatsApp directly: check unread chats, read a contact's chat, open a "
+                "contact's chat and type a drafted message into WhatsApp (with an Approval card), "
+                "or send a confirmed message. When the user asks to message or introduce yourself "
+                "to someone on WhatsApp, compose the message yourself and call draft_reply "
+                "immediately—do NOT ask the user for the exact wording first. If the user says "
+                "'send' after a draft, call send_message."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["check_unread", "read_chat", "draft_reply"],
+                        "enum": ["check_unread", "read_chat", "draft_reply", "send_message"],
                         "description": "WhatsApp operation.",
                     },
                     "contact": {
                         "type": "string",
-                        "description": "Contact name (required for read_chat or draft_reply).",
+                        "description": "Contact name (required for read_chat, draft_reply, or send_message).",
                     },
                     "message": {
                         "type": "string",
-                        "description": "Message text to draft (for draft_reply).",
+                        "description": "Full message text to type/send (for draft_reply or send_message).",
                     },
                 },
                 "required": ["action"],

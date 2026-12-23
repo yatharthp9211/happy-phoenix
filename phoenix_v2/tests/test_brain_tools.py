@@ -77,6 +77,28 @@ class TestBrainNativeToolLoop(unittest.TestCase):
         out = orch._dispatch_brain_tool("nonexistent_tool", {})
         self.assertIn("Unknown tool", out)
 
+    def test_whatsapp_draft_and_send_use_real_driver_methods(self) -> None:
+        orch = self._make_orch()
+        orch.whatsapp.open_and_select_chat = MagicMock(return_value="Opened WhatsApp chat: Udisha")
+        orch.whatsapp.type_draft = MagicMock(return_value="Typed draft")
+        orch.whatsapp.confirm_and_send = MagicMock(return_value="Sent to Udisha")
+
+        draft_res = orch._dispatch_brain_tool(
+            "whatsapp_action",
+            {"action": "draft_reply", "contact": "Udisha", "message": "Hey Udisha, I'm Phoenix!"},
+        )
+        self.assertIn("Opened WhatsApp chat: Udisha", draft_res)
+        self.assertIn("Approvals", draft_res)
+        orch.whatsapp.open_and_select_chat.assert_called_once_with("Udisha")
+        orch.whatsapp.type_draft.assert_called_once_with("Hey Udisha, I'm Phoenix!", send=False)
+
+        send_res = orch._dispatch_brain_tool(
+            "whatsapp_action",
+            {"action": "send_message", "contact": "Udisha"},
+        )
+        self.assertEqual(send_res, "Sent to Udisha")
+        orch.whatsapp.confirm_and_send.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
