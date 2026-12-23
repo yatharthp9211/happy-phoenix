@@ -26,11 +26,13 @@ from phoenix_v2.ui.rich_text import render_markdown_latex_html
 
 if HAS_PYQT6:
     from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal  # type: ignore
-    from PyQt6.QtGui import QImage, QPixmap  # type: ignore
+    from PyQt6.QtGui import QColor, QImage, QPixmap  # type: ignore
     from PyQt6.QtWidgets import (  # type: ignore
         QCheckBox,
+        QColorDialog,
         QComboBox,
         QFrame,
+        QGraphicsDropShadowEffect,
         QGridLayout,
         QHBoxLayout,
         QInputDialog,
@@ -62,37 +64,59 @@ QUICK_REPLIES = [
     "Take a screenshot",
 ]
 
+DEFAULT_ACCENT_COLOR = "#f59e0b"
+
+ACCENT_PRESETS: list[tuple[str, str]] = [
+    ("Amber", "#f59e0b"),
+    ("Cobalt", "#3b82f6"),
+    ("Violet", "#8b5cf6"),
+    ("Emerald", "#10b981"),
+    ("Rose", "#f43f5e"),
+    ("Cyan", "#06b6d4"),
+    ("Coral", "#f97316"),
+    ("Slate", "#64748b"),
+]
+
 THEME_PALETTES: dict[str, dict[str, str]] = {
     "light": {
-        "window_bg": "#f4f6fa",
+        "window_bg": "#eef2f7",
         "sidebar_bg": "#f8fafc",
         "topbar_bg": "#ffffff",
         "card_bg": "#ffffff",
-        "card_alt_bg": "#f8fafc",
-        "border": "#e2e8f0",
+        "card_grad_top": "#ffffff",
+        "card_grad_bot": "#fbfdff",
+        "card_alt_bg": "#f1f5f9",
+        "card_top_hi": "#ffffff",
+        "border": "#dde4ee",
         "border_strong": "#cbd5e1",
+        "border_bevel": "#c2ccd9",
         "text_primary": "#0f172a",
         "text_secondary": "#475569",
         "text_muted": "#64748b",
         "accent": "#f59e0b",
         "accent_hover": "#d97706",
         "accent_text": "#0f172a",
-        "accent_soft_bg": "#fef3c7",
+        "accent_soft_bg": "rgba(245, 158, 11, 0.14)",
         "accent_soft_text": "#92400e",
-        "nav_active_bg": "#eef2f6",
-        "nav_hover_bg": "#f1f5f9",
-        "session_active_bg": "#eef2f6",
+        "nav_active_bg": "#ffffff",
+        "nav_hover_bg": "#eef2f7",
+        "session_active_bg": "#ffffff",
         "session_active_text": "#0f172a",
         "user_bubble_bg": "#2563eb",
         "user_bubble_text": "#ffffff",
         "user_meta_text": "#dbeafe",
         "bot_bubble_bg": "#ffffff",
         "bot_bubble_text": "#0f172a",
-        "bot_bubble_border": "#e2e8f0",
+        "bot_bubble_border": "#dde4ee",
         "input_bg": "#ffffff",
-        "chip_bg": "#f1f5f9",
-        "chip_border": "#dbe2ea",
-        "chip_hover_bg": "#e2e8f0",
+        "ghost_top": "#ffffff",
+        "ghost_bot": "#f1f5f9",
+        "ghost_hover": "#e8eef6",
+        "ghost_pressed": "#dde6f1",
+        "chip_bg": "#ffffff",
+        "chip_bot": "#f1f5f9",
+        "chip_border": "#d5dde8",
+        "chip_hover_bg": "#e9eff7",
         "dyn_chip_bg": "#f3e8ff",
         "dyn_chip_text": "#6b21a8",
         "dyn_chip_border": "#c084fc",
@@ -105,42 +129,51 @@ THEME_PALETTES: dict[str, dict[str, str]] = {
         "error_bg": "#fef2f2",
         "error_border": "#fca5a5",
         "error_text": "#b91c1c",
-        "seg_bg": "#f1f5f9",
+        "seg_bg": "#e6ecf4",
         "seg_active_bg": "#ffffff",
         "badge_bg": "#ef4444",
         "badge_text": "#ffffff",
-        "scrollbar_handle": "#cbd5e1",
+        "scrollbar_handle": "#c2ccd9",
     },
     "dark": {
-        "window_bg": "#0b1120",
-        "sidebar_bg": "#0f172a",
-        "topbar_bg": "#111827",
-        "card_bg": "#141d2e",
-        "card_alt_bg": "#1e293b",
-        "border": "#1e293b",
-        "border_strong": "#334155",
+        "window_bg": "#070d19",
+        "sidebar_bg": "#0d1424",
+        "topbar_bg": "#101828",
+        "card_bg": "#141e31",
+        "card_grad_top": "#18243a",
+        "card_grad_bot": "#111a2b",
+        "card_alt_bg": "#1b273d",
+        "card_top_hi": "#2b3c58",
+        "border": "#1f2d45",
+        "border_strong": "#334663",
+        "border_bevel": "#090f1c",
         "text_primary": "#f8fafc",
         "text_secondary": "#cbd5e1",
         "text_muted": "#94a3b8",
         "accent": "#f59e0b",
         "accent_hover": "#fbbf24",
         "accent_text": "#0f172a",
-        "accent_soft_bg": "rgba(245, 158, 11, 0.16)",
+        "accent_soft_bg": "rgba(245, 158, 11, 0.18)",
         "accent_soft_text": "#fbbf24",
-        "nav_active_bg": "#1e293b",
-        "nav_hover_bg": "#172235",
-        "session_active_bg": "rgba(245, 158, 11, 0.18)",
+        "nav_active_bg": "#1a263c",
+        "nav_hover_bg": "#152033",
+        "session_active_bg": "#1a263c",
         "session_active_text": "#fbbf24",
         "user_bubble_bg": "#2563eb",
         "user_bubble_text": "#ffffff",
         "user_meta_text": "#bfdbfe",
-        "bot_bubble_bg": "#141d2e",
+        "bot_bubble_bg": "#141e31",
         "bot_bubble_text": "#f8fafc",
-        "bot_bubble_border": "#263449",
-        "input_bg": "#141d2e",
-        "chip_bg": "#1e293b",
-        "chip_border": "#334155",
-        "chip_hover_bg": "#293548",
+        "bot_bubble_border": "#263650",
+        "input_bg": "#111a2b",
+        "ghost_top": "#1f2d45",
+        "ghost_bot": "#162134",
+        "ghost_hover": "#273854",
+        "ghost_pressed": "#121b2b",
+        "chip_bg": "#1c2940",
+        "chip_bot": "#152033",
+        "chip_border": "#2f415e",
+        "chip_hover_bg": "#263754",
         "dyn_chip_bg": "#3b0764",
         "dyn_chip_text": "#f3e8ff",
         "dyn_chip_border": "#a855f7",
@@ -153,18 +186,78 @@ THEME_PALETTES: dict[str, dict[str, str]] = {
         "error_bg": "rgba(239, 68, 68, 0.14)",
         "error_border": "#ef4444",
         "error_text": "#fca5a5",
-        "seg_bg": "#1e293b",
-        "seg_active_bg": "#0f172a",
+        "seg_bg": "#0c1322",
+        "seg_active_bg": "#1c2940",
         "badge_bg": "#ef4444",
         "badge_text": "#ffffff",
-        "scrollbar_handle": "#334155",
+        "scrollbar_handle": "#334663",
     },
 }
 
 
-def get_theme_palette(theme: str) -> dict[str, str]:
-    """Return the normalized palette dictionary for 'light' or 'dark'."""
-    return THEME_PALETTES["light"] if str(theme).strip().lower() == "light" else THEME_PALETTES["dark"]
+def normalize_hex_color(value: Optional[str], fallback: str = DEFAULT_ACCENT_COLOR) -> str:
+    """Normalize a #RRGGBB hex string without regex; return fallback if invalid."""
+    raw = str(value or "").strip().lower()
+    if raw.startswith("#"):
+        raw = raw[1:]
+    if len(raw) == 6 and all(ch in "0123456789abcdef" for ch in raw):
+        return f"#{raw}"
+    return fallback
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = normalize_hex_color(hex_color)[1:]
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _mix_rgb(rgb: tuple[int, int, int], target: tuple[int, int, int], weight: float) -> str:
+    w = max(0.0, min(1.0, float(weight)))
+    r = int(round(rgb[0] * (1.0 - w) + target[0] * w))
+    g = int(round(rgb[1] * (1.0 - w) + target[1] * w))
+    b = int(round(rgb[2] * (1.0 - w) + target[2] * w))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def build_accent_tokens(accent_color: Optional[str], theme: str) -> dict[str, str]:
+    """Derive high-contrast gradient, bevel, soft-tint, and text tokens from any accent hex."""
+    base = normalize_hex_color(accent_color)
+    r, g, b = _hex_to_rgb(base)
+    is_light = str(theme).strip().lower() == "light"
+
+    lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    accent_text = "#0f172a" if lum > 0.60 else "#ffffff"
+
+    accent_light = _mix_rgb((r, g, b), (255, 255, 255), 0.16)
+    accent_dark = _mix_rgb((r, g, b), (0, 0, 0), 0.20)
+    accent_hover_top = _mix_rgb((r, g, b), (255, 255, 255), 0.25)
+    accent_hover_bot = _mix_rgb((r, g, b), (255, 255, 255), 0.06) if not is_light else _mix_rgb((r, g, b), (0, 0, 0), 0.06)
+    accent_pressed = _mix_rgb((r, g, b), (0, 0, 0), 0.24)
+    accent_soft_bg = f"rgba({r}, {g}, {b}, {0.13 if is_light else 0.19})"
+    accent_soft_border = f"rgba({r}, {g}, {b}, {0.34 if is_light else 0.42})"
+    accent_soft_text = _mix_rgb((r, g, b), (0, 0, 0), 0.34) if is_light else _mix_rgb((r, g, b), (255, 255, 255), 0.30)
+
+    return {
+        "accent": base,
+        "accent_light": accent_light,
+        "accent_dark": accent_dark,
+        "accent_hover": accent_hover_bot,
+        "accent_hover_top": accent_hover_top,
+        "accent_hover_bot": accent_hover_bot,
+        "accent_pressed": accent_pressed,
+        "accent_text": accent_text,
+        "accent_soft_bg": accent_soft_bg,
+        "accent_soft_border": accent_soft_border,
+        "accent_soft_text": accent_soft_text,
+        "session_active_text": accent_soft_text if not is_light else "#0f172a",
+    }
+
+
+def get_theme_palette(theme: str, accent_color: Optional[str] = None) -> dict[str, str]:
+    """Return the normalized palette dictionary for 'light' or 'dark' with dynamic accent tokens."""
+    norm_theme = "light" if str(theme).strip().lower() == "light" else "dark"
+    pal = dict(THEME_PALETTES[norm_theme])
+    pal.update(build_accent_tokens(accent_color or DEFAULT_ACCENT_COLOR, norm_theme))
+    return pal
 
 
 def discover_available_models() -> list[str]:
@@ -235,6 +328,9 @@ def create_main_app_window(
             self._theme = (self.db.get_setting("theme", "dark") or "dark").strip().lower()
             if self._theme not in THEME_PALETTES:
                 self._theme = "dark"
+            self._accent_color = normalize_hex_color(self.db.get_setting("accent_color", DEFAULT_ACCENT_COLOR))
+            self._shadow_targets: list[tuple[Any, int, int]] = []
+            self._accent_swatch_buttons: dict[str, QPushButton] = {}
             self._current_session_id: Optional[str] = None
             self._stream_label: Optional[QLabel] = None
             self._stream_buffer: str = ""
@@ -299,7 +395,30 @@ def create_main_app_window(
             super().closeEvent(event)
 
         def _pal(self) -> dict[str, str]:
-            return get_theme_palette(self._theme)
+            return get_theme_palette(self._theme, self._accent_color)
+
+        def _add_elevation(self, widget: QWidget, blur: int = 18, y_offset: int = 4) -> None:
+            eff = QGraphicsDropShadowEffect(widget)
+            eff.setBlurRadius(blur)
+            eff.setOffset(0, y_offset)
+            eff.setColor(QColor(15, 23, 42, 26) if self._theme == "light" else QColor(0, 0, 0, 115))
+            widget.setGraphicsEffect(eff)
+            self._shadow_targets.append((widget, blur, y_offset))
+
+        def _refresh_shadows(self) -> None:
+            alive: list[tuple[Any, int, int]] = []
+            col = QColor(15, 23, 42, 26) if self._theme == "light" else QColor(0, 0, 0, 115)
+            for w, blur, y_off in self._shadow_targets:
+                try:
+                    eff = w.graphicsEffect()
+                    if isinstance(eff, QGraphicsDropShadowEffect):
+                        eff.setBlurRadius(blur)
+                        eff.setOffset(0, y_off)
+                        eff.setColor(col)
+                    alive.append((w, blur, y_off))
+                except RuntimeError:
+                    continue
+            self._shadow_targets = alive
 
         # --- UI Construction ---
         def _build_ui(self) -> None:
@@ -341,6 +460,7 @@ def create_main_app_window(
             self.btn_new_chat.setObjectName("PrimaryBtn")
             self.btn_new_chat.setMinimumHeight(38)
             self.btn_new_chat.clicked.connect(self._start_new_chat)
+            self._add_elevation(self.btn_new_chat, blur=14, y_offset=3)
             sb.addWidget(self.btn_new_chat)
 
             # Workspace Nav
@@ -405,6 +525,7 @@ def create_main_app_window(
             # Bottom Phoenix Companion Mini-Card
             self.companion_card = QFrame()
             self.companion_card.setObjectName("CompanionCard")
+            self._add_elevation(self.companion_card, blur=14, y_offset=3)
             cc_lay = QHBoxLayout(self.companion_card)
             cc_lay.setContentsMargins(10, 8, 10, 8)
             cc_lay.setSpacing(8)
@@ -532,6 +653,7 @@ def create_main_app_window(
             # Card 1: Live Screen & Target
             scr_card = QFrame()
             scr_card.setObjectName("Card")
+            self._add_elevation(scr_card, blur=18, y_offset=4)
             sc_lay = QVBoxLayout(scr_card)
             sc_lay.setContentsMargins(12, 10, 12, 10)
             sc_lay.setSpacing(8)
@@ -564,6 +686,7 @@ def create_main_app_window(
             # Card 2: Pending Agent Actions
             act_card = QFrame()
             act_card.setObjectName("Card")
+            self._add_elevation(act_card, blur=18, y_offset=4)
             ac_lay = QVBoxLayout(act_card)
             ac_lay.setContentsMargins(12, 10, 12, 10)
             ac_lay.setSpacing(8)
@@ -580,6 +703,7 @@ def create_main_app_window(
             # Card 3: Connected Tools & Integrations
             tools_card = QFrame()
             tools_card.setObjectName("Card")
+            self._add_elevation(tools_card, blur=18, y_offset=4)
             tc_lay = QVBoxLayout(tools_card)
             tc_lay.setContentsMargins(12, 10, 12, 10)
             tc_lay.setSpacing(8)
@@ -678,6 +802,7 @@ def create_main_app_window(
             # Bottom Composer Card
             composer = QFrame()
             composer.setObjectName("ComposerCard")
+            self._add_elevation(composer, blur=20, y_offset=4)
             inp_row = QHBoxLayout(composer)
             inp_row.setContentsMargins(10, 8, 10, 8)
             inp_row.setSpacing(8)
@@ -851,9 +976,10 @@ def create_main_app_window(
             # Appearance & Safety Card
             c1 = QFrame()
             c1.setObjectName("Card")
+            self._add_elevation(c1, blur=18, y_offset=4)
             c1_lay = QVBoxLayout(c1)
-            c1_lay.setContentsMargins(14, 12, 14, 12)
-            c1_lay.setSpacing(10)
+            c1_lay.setContentsMargins(16, 14, 16, 14)
+            c1_lay.setSpacing(12)
             c1_hdr = QLabel("Appearance & Safety")
             c1_hdr.setObjectName("CardTitle")
             c1_lay.addWidget(c1_hdr)
@@ -880,11 +1006,38 @@ def create_main_app_window(
             row1.addWidget(self.silent_draft_cb)
             row1.addStretch(1)
             c1_lay.addLayout(row1)
+
+            # Custom Accent Color Row
+            accent_row = QHBoxLayout()
+            accent_row.setSpacing(8)
+            accent_row.addWidget(QLabel("Accent Color:"))
+            self._accent_swatch_buttons = {}
+            for name, hex_code in ACCENT_PRESETS:
+                sw = QPushButton("")
+                sw.setFixedSize(26, 26)
+                sw.setToolTip(f"{name} ({hex_code})")
+                sw.setCursor(Qt.CursorShape.PointingHandCursor)
+                sw.clicked.connect(lambda _c, hx=hex_code: self._on_accent_changed(hx))
+                accent_row.addWidget(sw)
+                self._accent_swatch_buttons[hex_code] = sw
+
+            btn_custom_accent = QPushButton("🎨 Custom...")
+            btn_custom_accent.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_custom_accent.setObjectName("GhostBtn")
+            btn_custom_accent.clicked.connect(self._pick_custom_accent)
+            accent_row.addWidget(btn_custom_accent)
+
+            self.accent_hex_lbl = QLabel(self._accent_color.upper())
+            self.accent_hex_lbl.setObjectName("MutedLabel")
+            accent_row.addWidget(self.accent_hex_lbl)
+            accent_row.addStretch(1)
+            c1_lay.addLayout(accent_row)
             lay.addWidget(c1)
 
             # Brain Model & Custom Persona Card
             c2 = QFrame()
             c2.setObjectName("Card")
+            self._add_elevation(c2, blur=18, y_offset=4)
             c2_lay = QVBoxLayout(c2)
             c2_lay.setContentsMargins(14, 12, 14, 12)
             c2_lay.setSpacing(10)
@@ -958,6 +1111,7 @@ def create_main_app_window(
             # Privacy & Data Card
             c4 = QFrame()
             c4.setObjectName("Card")
+            self._add_elevation(c4, blur=18, y_offset=4)
             c4_lay = QHBoxLayout(c4)
             c4_lay.setContentsMargins(14, 12, 14, 12)
             c4_lay.setSpacing(10)
@@ -987,6 +1141,8 @@ def create_main_app_window(
 
             if hasattr(self, "btn_theme_toggle"):
                 self.btn_theme_toggle.setText("🌙 Dark" if self._theme == "light" else "☀ Light")
+            if hasattr(self, "accent_hex_lbl"):
+                self.accent_hex_lbl.setText(self._accent_color.upper())
 
             self.setStyleSheet(f"""
                 QMainWindow, #RootWindow, #MainArea, #PageWidget, #CenterStack {{
@@ -1019,9 +1175,12 @@ def create_main_app_window(
                     border-left: 1px solid {p['border']};
                 }}
                 #Card, #CompanionCard, #ComposerCard {{
-                    background: {p['card_bg']};
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 {p['card_grad_top']}, stop:1 {p['card_grad_bot']});
                     border: 1px solid {p['border']};
-                    border-radius: 12px;
+                    border-top: 1px solid {p['card_top_hi']};
+                    border-bottom: 2px solid {p['border_bevel']};
+                    border-radius: 13px;
                 }}
                 #BrandTitle {{
                     font-size: 16px;
@@ -1068,7 +1227,7 @@ def create_main_app_window(
                 #ScreenPreview {{
                     background: {p['card_alt_bg']};
                     border: 1px dashed {p['border_strong']};
-                    border-radius: 8px;
+                    border-radius: 9px;
                     color: {p['text_muted']};
                     font-size: 11px;
                 }}
@@ -1084,13 +1243,14 @@ def create_main_app_window(
                 #SegmentedWrap {{
                     background: {p['seg_bg']};
                     border: 1px solid {p['border']};
-                    border-radius: 10px;
+                    border-top: 1px solid {p['border_strong']};
+                    border-radius: 11px;
                 }}
                 #SegBtn {{
                     background: transparent;
                     color: {p['text_secondary']};
-                    border: none;
-                    border-radius: 7px;
+                    border: 1px solid transparent;
+                    border-radius: 8px;
                     padding: 5px 12px;
                     font-size: 12px;
                     font-weight: 600;
@@ -1099,49 +1259,76 @@ def create_main_app_window(
                     color: {p['text_primary']};
                 }}
                 #PrimaryBtn {{
-                    background: {p['accent']};
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 {p['accent_light']}, stop:1 {p['accent']});
                     color: {p['accent_text']};
-                    border: none;
-                    border-radius: 9px;
-                    padding: 7px 14px;
+                    border: 1px solid {p['accent']};
+                    border-top: 1px solid {p['accent_light']};
+                    border-bottom: 2px solid {p['accent_dark']};
+                    border-radius: 10px;
+                    padding: 7px 15px;
                     font-size: 12px;
                     font-weight: 800;
                 }}
                 #PrimaryBtn:hover {{
-                    background: {p['accent_hover']};
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 {p['accent_hover_top']}, stop:1 {p['accent_hover_bot']});
+                }}
+                #PrimaryBtn:pressed {{
+                    background: {p['accent_pressed']};
+                    border-top: 2px solid {p['accent_dark']};
+                    border-bottom: 1px solid {p['accent_dark']};
+                    padding-top: 8px;
+                    padding-bottom: 6px;
                 }}
                 #GhostBtn {{
-                    background: {p['card_bg']};
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 {p['ghost_top']}, stop:1 {p['ghost_bot']});
                     color: {p['text_primary']};
                     border: 1px solid {p['border_strong']};
-                    border-radius: 8px;
-                    padding: 6px 11px;
+                    border-bottom: 2px solid {p['border_bevel']};
+                    border-radius: 9px;
+                    padding: 6px 12px;
                     font-size: 12px;
                     font-weight: 600;
                 }}
                 #GhostBtn:hover {{
-                    background: {p['nav_hover_bg']};
+                    background: {p['ghost_hover']};
+                    border-color: {p['accent']};
+                }}
+                #GhostBtn:pressed {{
+                    background: {p['ghost_pressed']};
+                    padding-top: 7px;
+                    padding-bottom: 5px;
                 }}
                 #DangerBtn {{
-                    background: #ef4444;
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 #f87171, stop:1 #dc2626);
                     color: #ffffff;
-                    border: none;
-                    border-radius: 9px;
+                    border: 1px solid #ef4444;
+                    border-bottom: 2px solid #991b1b;
+                    border-radius: 10px;
                     padding: 7px 14px;
                     font-size: 12px;
                     font-weight: 800;
                 }}
                 #DangerBtn:hover {{
-                    background: #dc2626;
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 #fb7185, stop:1 #b91c1c);
+                }}
+                #DangerBtn:pressed {{
+                    background: #991b1b;
+                    padding-top: 8px;
+                    padding-bottom: 6px;
                 }}
                 #NavBtn {{
                     background: transparent;
                     color: {p['text_secondary']};
-                    border: none;
+                    border: 1px solid transparent;
                     border-left: 3px solid transparent;
                     text-align: left;
                     padding: 8px 10px;
-                    border-radius: 8px;
+                    border-radius: 9px;
                     font-size: 13px;
                     font-weight: 600;
                 }}
@@ -1150,21 +1337,29 @@ def create_main_app_window(
                     color: {p['text_primary']};
                 }}
                 #ChipBtn {{
-                    background: {p['chip_bg']};
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                        stop:0 {p['chip_bg']}, stop:1 {p['chip_bot']});
                     color: {p['text_primary']};
                     border: 1px solid {p['chip_border']};
-                    border-radius: 13px;
-                    padding: 5px 11px;
+                    border-bottom: 2px solid {p['border_bevel']};
+                    border-radius: 14px;
+                    padding: 5px 12px;
                     font-size: 11px;
                     font-weight: 600;
                 }}
                 #ChipBtn:hover {{
                     background: {p['chip_hover_bg']};
+                    border-color: {p['accent']};
+                }}
+                #ChipBtn:pressed {{
+                    padding-top: 6px;
+                    padding-bottom: 4px;
                 }}
                 #LoadingBanner {{
-                    color: {p['status_warn_text']};
-                    background: {p['status_warn_bg']};
-                    border-radius: 8px;
+                    color: {p['accent_soft_text']};
+                    background: {p['accent_soft_bg']};
+                    border: 1px solid {p['accent_soft_border']};
+                    border-radius: 9px;
                     padding: 5px 10px;
                     font-size: 12px;
                     font-weight: 700;
@@ -1173,12 +1368,13 @@ def create_main_app_window(
                     background: {p['input_bg']};
                     color: {p['text_primary']};
                     border: 1px solid {p['border_strong']};
-                    border-radius: 8px;
+                    border-top: 1px solid {p['border_bevel']};
+                    border-radius: 9px;
                     padding: 7px 10px;
                     font-size: 13px;
                 }}
                 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
-                    border: 1px solid {p['accent']};
+                    border: 1.5px solid {p['accent']};
                 }}
                 #ComposerInput {{
                     border: none;
@@ -1213,10 +1409,41 @@ def create_main_app_window(
                 }}
             """)
 
+            self._refresh_shadows()
             self._update_status_pill(self._status_state, self._status_text)
             self._update_nav_styles()
             self._update_mode_buttons()
+            self._update_accent_swatches()
             self._set_quick_replies(self._last_qr_options, dynamic=self._last_qr_dynamic)
+
+        def _update_accent_swatches(self) -> None:
+            p = self._pal()
+            ring = p["text_primary"]
+            for hx, btn in self._accent_swatch_buttons.items():
+                selected = hx.lower() == self._accent_color.lower()
+                border_css = f"2.5px solid {ring}" if selected else f"1px solid {p['border_strong']}"
+                btn.setStyleSheet(
+                    f"QPushButton {{ background: {hx}; border: {border_css}; border-radius: 13px; }}"
+                    f"QPushButton:hover {{ border: 2px solid {ring}; }}"
+                )
+
+        def _on_accent_changed(self, hex_color: str) -> None:
+            norm = normalize_hex_color(hex_color, fallback=self._accent_color)
+            self._accent_color = norm
+            self.db.set_setting("accent_color", norm)
+            self._apply_theme(self._theme)
+            self._refresh_sessions_list()
+            self._refresh_approvals()
+            self._refresh_friends()
+            self._refresh_memories()
+            if self._current_session_id:
+                self._load_session(self._current_session_id, switch_to_chat=False)
+            self.bus.emit(EventType.SETTINGS_CHANGED, {"accent_color": norm}, source="main_app")
+
+        def _pick_custom_accent(self) -> None:
+            chosen = QColorDialog.getColor(QColor(self._accent_color), self, "Choose Phoenix Accent Color")
+            if chosen.isValid():
+                self._on_accent_changed(chosen.name())
 
         def _update_status_pill(self, state: str, text: str) -> None:
             self._status_state = state
@@ -1244,8 +1471,9 @@ def create_main_app_window(
                 if idx == self._active_page_idx:
                     btn.setStyleSheet(
                         f"background: {p['nav_active_bg']}; color: {p['text_primary']}; "
-                        f"border: none; border-left: 3px solid {p['accent']}; "
-                        f"text-align: left; padding: 8px 10px; border-radius: 8px; "
+                        f"border: 1px solid {p['border']}; border-left: 3.5px solid {p['accent']}; "
+                        f"border-bottom: 2px solid {p['border_bevel']}; "
+                        f"text-align: left; padding: 8px 10px; border-radius: 9px; "
                         f"font-size: 13px; font-weight: 700;"
                     )
                 else:
@@ -1256,9 +1484,10 @@ def create_main_app_window(
             for key, btn in self._mode_buttons.items():
                 if key == self._agent_mode:
                     btn.setStyleSheet(
-                        f"background: {p['seg_active_bg']}; color: {p['text_primary']}; "
-                        f"border: 1px solid {p['border']}; border-radius: 7px; "
-                        f"padding: 5px 12px; font-size: 12px; font-weight: 700;"
+                        f"background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p['seg_active_bg']}, stop:1 {p['card_grad_bot']}); "
+                        f"color: {p['text_primary']}; "
+                        f"border: 1px solid {p['border_strong']}; border-bottom: 2px solid {p['border_bevel']}; "
+                        f"border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 700;"
                     )
                 else:
                     btn.setStyleSheet("")
@@ -1490,8 +1719,8 @@ def create_main_app_window(
 
             if is_user:
                 card.setStyleSheet(
-                    f"QFrame#BubbleCard {{ background: {p['user_bubble_bg']}; color: {p['user_bubble_text']}; "
-                    f"border: none; border-radius: 14px; }}"
+                    f"QFrame#BubbleCard {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3b82f6, stop:1 #1d4ed8); "
+                    f"color: {p['user_bubble_text']}; border: 1px solid #2563eb; border-bottom: 2px solid #1e40af; border-radius: 15px; }}"
                 )
                 meta.setStyleSheet(
                     f"font-size: 10px; font-weight: 700; color: {p['user_meta_text']}; background: transparent; border: none;"
@@ -1499,12 +1728,14 @@ def create_main_app_window(
                 body.setStyleSheet(
                     f"font-size: 13px; color: {p['user_bubble_text']}; background: transparent; border: none;"
                 )
+                self._add_elevation(card, blur=14, y_offset=3)
                 hl.addStretch(1)
                 hl.addWidget(card)
             else:
                 card.setStyleSheet(
-                    f"QFrame#BubbleCard {{ background: {p['bot_bubble_bg']}; color: {p['bot_bubble_text']}; "
-                    f"border: 1px solid {p['bot_bubble_border']}; border-radius: 14px; }}"
+                    f"QFrame#BubbleCard {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p['card_grad_top']}, stop:1 {p['card_grad_bot']}); "
+                    f"color: {p['bot_bubble_text']}; border: 1px solid {p['bot_bubble_border']}; border-top: 1px solid {p['card_top_hi']}; "
+                    f"border-bottom: 2px solid {p['border_bevel']}; border-radius: 15px; }}"
                 )
                 meta.setStyleSheet(
                     f"font-size: 10px; font-weight: 700; color: {p['text_muted']}; background: transparent; border: none;"
@@ -1512,6 +1743,7 @@ def create_main_app_window(
                 body.setStyleSheet(
                     f"font-size: 13px; color: {p['bot_bubble_text']}; background: transparent; border: none;"
                 )
+                self._add_elevation(card, blur=14, y_offset=3)
                 hl.addWidget(card)
                 hl.addStretch(1)
 

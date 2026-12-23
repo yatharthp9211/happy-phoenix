@@ -709,6 +709,21 @@ class TestPhoenixV2(unittest.TestCase):
             app.processEvents()
             self.assertEqual(main_win._theme, "dark")
 
+            # Custom accent color switching (auto-contrast + persistence)
+            from phoenix_v2.ui.main_app import build_accent_tokens, normalize_hex_color
+
+            self.assertEqual(normalize_hex_color("invalid"), "#f59e0b")
+            violet_tokens = build_accent_tokens("#8b5cf6", "dark")
+            self.assertEqual(violet_tokens["accent_text"], "#ffffff")
+            amber_tokens = build_accent_tokens("#f59e0b", "light")
+            self.assertEqual(amber_tokens["accent_text"], "#0f172a")
+
+            main_win._on_accent_changed("#8b5cf6")
+            app.processEvents()
+            self.assertEqual(main_win._accent_color, "#8b5cf6")
+            self.assertEqual(self.db.get_setting("accent_color"), "#8b5cf6")
+            self.assertFalse(main_win.grab().isNull())
+
             main_win._set_agent_mode("assisted")
             self.assertTrue(self.cfg.silent_draft_mode)
             main_win._set_agent_mode("autonomous")
