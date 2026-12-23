@@ -284,3 +284,53 @@ def make_icon_pixmap(name: str, color: str = "#64748b", size: int = 16) -> "QPix
 def make_vector_icon(name: str, color: str = "#64748b", size: int = 16) -> "QIcon":
     """Return a QIcon rendered via make_icon_pixmap."""
     return QIcon(make_icon_pixmap(name, color=color, size=size))
+
+
+def make_phoenix_tray_icon(accent: str = "#f59e0b", size: int = 32) -> "QIcon":
+    """Render a crisp HiDPI Phoenix mascot emblem for the Windows 11 System Tray."""
+    if not HAS_PYQT6:
+        raise RuntimeError("PyQt6 is required for make_phoenix_tray_icon")
+
+    dpr = 2
+    px = QPixmap(size * dpr, size * dpr)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(float(dpr))
+
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    s = float(size) / 32.0
+    p.scale(s, s)
+
+    # Dark rounded badge with warm accent border
+    p.setPen(QPen(QColor(accent), 2.0))
+    p.setBrush(QColor("#0f172a"))
+    p.drawEllipse(QPointF(16.0, 16.0), 13.5, 13.5)
+
+    # Top flame crest
+    flame = QPainterPath()
+    flame.moveTo(16.0, 5.2)
+    flame.cubicTo(19.2, 8.6, 18.8, 11.4, 16.0, 12.2)
+    flame.cubicTo(13.2, 11.4, 12.8, 8.6, 16.0, 5.2)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(accent))
+    p.drawPath(flame)
+
+    # Bright expressive mascot eyes
+    p.setBrush(QColor("#38bdf8"))
+    p.drawEllipse(QPointF(12.0, 17.0), 2.4, 2.8)
+    p.drawEllipse(QPointF(20.0, 17.0), 2.4, 2.8)
+    p.setBrush(QColor("#ffffff"))
+    p.drawEllipse(QPointF(11.3, 16.0), 0.9, 0.9)
+    p.drawEllipse(QPointF(19.3, 16.0), 0.9, 0.9)
+
+    # Tiny warm beak
+    beak = QPainterPath()
+    beak.moveTo(14.5, 20.6)
+    beak.lineTo(17.5, 20.6)
+    beak.lineTo(16.0, 23.0)
+    beak.closeSubpath()
+    p.setBrush(QColor(accent))
+    p.drawPath(beak)
+
+    p.end()
+    return QIcon(px)

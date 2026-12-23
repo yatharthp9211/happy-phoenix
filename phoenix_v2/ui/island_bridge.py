@@ -87,15 +87,18 @@ if HAS_PYQT6:
         QPainterPath,
         QPen,
     )
+    from PyQt6.QtGui import QAction  # type: ignore
     from PyQt6.QtWidgets import (  # type: ignore
         QApplication,
         QFrame,
         QHBoxLayout,
         QLabel,
         QLineEdit,
+        QMenu,
         QPushButton,
         QScrollArea,
         QStackedWidget,
+        QSystemTrayIcon,
         QVBoxLayout,
         QWidget,
     )
@@ -616,7 +619,10 @@ def create_island_window(
         def _open_main_app(self) -> None:
             if self._main_window is None:
                 self._main_window = create_main_app_window(bus, db, cfg=cfg)
-            self._main_window.show()
+            if self._main_window.isMinimized():
+                self._main_window.showNormal()
+            else:
+                self._main_window.show()
             self._main_window.raise_()
             self._main_window.activateWindow()
 
@@ -1240,7 +1246,84 @@ def create_island_window(
                 if not self._has_initiated_chat:
                     self._render_starter_view()
 
+        def closeEvent(self, ev: Any) -> None:  # noqa: N802
+            try:
+                if hasattr(self, "thought_bubble") and self.thought_bubble is not None:
+                    self.thought_bubble.close()
+            except Exception:
+                pass
+            try:
+                if self._main_window is not None:
+                    self._main_window.close()
+            except Exception:
+                pass
+            super().closeEvent(ev)
+
     return DynamicIslandV2()
+
+
+def create_system_tray(
+    island: Any,
+    bus: EventBus,
+    db: PhoenixDB,
+    app: Optional[Any] = None,
+) -> Optional[Any]:
+    """Create a native Windows 11 System Tray icon for Phoenix (returns None if unavailable)."""
+    if not HAS_PYQT6 or not QSystemTrayIcon.isSystemTrayAvailable():
+        return None
+    from phoenix_v2.ui.ui_kit import make_phoenix_tray_icon
+
+    accent = db.get_setting("accent_color", "#f59e0b") or "#f59e0b"
+    tray = QSystemTrayIcon(make_phoenix_tray_icon(accent=accent), parent=island)
+    tray.setToolTip("PHOENIX v2 — AI Companion")
+
+    menu = QMenu()
+    act_open = QAction("Open Companion Hub", menu)
+    act_open.triggered.connect(island._open_main_app)
+    menu.addAction(act_open)
+
+    act_island = QAction("Show / Hide Dynamic Island", menu)
+    def _toggle_island() -> None:
+        if island.isVisible():
+            island.hide()
+        else:
+            island.show()
+            island.raise_()
+    act_island.triggered.connect(_toggle_island)
+    menu.addAction(act_island)
+
+    menu.addSeparator()
+    act_study = QAction("Start Study Timer", menu)
+    act_study.triggered.connect(
+        lambda: bus.emit(EventType.STUDY_COMMAND, {"cmd": "start", "subject": "General Study"}, source="tray")
+    )
+    menu.addAction(act_study)
+
+    menu.addSeparator()
+    act_quit = QAction("Quit Phoenix", menu)
+    def _quit_all() -> None:
+        tray.hide()
+        island.close()
+        qapp = app or QApplication.instance()
+        if qapp is not None:
+            qapp.quit()
+    act_quit.triggered.connect(_quit_all)
+    menu.addAction(act_quit)
+
+    tray.setContextMenu(menu)
+
+    def _on_activated(reason: Any) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            island._open_main_app()
+
+    tray.activated.connect(_on_activated)
+    tray.show()
+    island._tray_icon = tray
+    island._tray_menu = menu
+    return tray
 
 
 def launch_island_ui(
@@ -1249,10 +1332,18 @@ def launch_island_ui(
     demo_mode: bool = False,
     cfg: Optional[PhoenixConfig] = None,
 ) -> None:
-    """Launch the decluttered Dynamic Island v2 overlay + on-demand Main App window."""
+    """Launch the decluttered Dynamic Island v2 overlay + System Tray + on-demand Main App."""
     import os
     os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.window=false")
     app = QApplication.instance() or QApplication([])
+    # Keep the Qt event loop alive when the Main App (QMainWindow) is closed or minimized to tray;
+    # DynamicIslandV2 uses Qt.WindowType.Tool so Qt would otherwise auto-quit.
+    app.setQuitOnLastWindowClosed(False)
     win = create_island_window(bus, db, demo_mode=demo_mode, cfg=cfg)
+    tray = create_system_tray(win, bus, db, app=app)
     win.show()
-    app.exec()
+    try:
+        app.exec()
+    finally:
+        if tray is not None:
+            tray.hide()

@@ -228,8 +228,20 @@ class TestStudyCompanionUI(unittest.TestCase):
 
             hub._apply_theme("dark")
             app.processEvents()
+
+            # Closing Main App must hide it cleanly without closing the Island
+            island._main_window = hub
             hub.close()
-            island.thought_bubble.close()
+            app.processEvents()
+            self.assertFalse(hub.isVisible())
+            self.assertTrue(island.isVisible())
+
+            # Re-opening Main App from Island must restore it cleanly
+            island._open_main_app()
+            app.processEvents()
+            self.assertTrue(hub.isVisible())
+
+            hub.hide()
             island.close()
             app.processEvents()
             db.close()

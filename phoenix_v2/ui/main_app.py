@@ -27,7 +27,7 @@ from phoenix_v2.ui.rich_text import render_markdown_latex_html
 from phoenix_v2.ui.ui_kit import apply_windows11_backdrop, make_icon_pixmap, make_vector_icon
 
 if HAS_PYQT6:
-    from PyQt6.QtCore import QObject, QSize, Qt, QTimer, pyqtSignal  # type: ignore
+    from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal  # type: ignore
     from PyQt6.QtGui import QColor, QImage, QPixmap  # type: ignore
     from PyQt6.QtWidgets import (  # type: ignore
         QCheckBox,
@@ -394,6 +394,17 @@ def create_main_app_window(
         def showEvent(self, event: Any) -> None:  # noqa: N802
             super().showEvent(event)
             self._apply_native_backdrop()
+            try:
+                if hasattr(self, "_telemetry_timer") and not self._telemetry_timer.isActive():
+                    self._telemetry_timer.start(4000)
+            except Exception:
+                pass
+
+        def changeEvent(self, event: Any) -> None:  # noqa: N802
+            if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+                # Minimize cleanly to the Windows System Tray (leaving the Island visible)
+                QTimer.singleShot(0, self.hide)
+            super().changeEvent(event)
 
         def closeEvent(self, event: Any) -> None:  # noqa: N802
             try:
@@ -401,7 +412,8 @@ def create_main_app_window(
                     self._telemetry_timer.stop()
             except Exception:
                 pass
-            super().closeEvent(event)
+            event.ignore()
+            self.hide()
 
         def _pal(self) -> dict[str, str]:
             return get_theme_palette(self._theme, self._accent_color)
