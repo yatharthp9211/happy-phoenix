@@ -1,14 +1,15 @@
-"""PHOENIX v2 Main Companion App Window (PyQt6).
+"""PHOENIX v2.4 Main Companion Hub Window (PyQt6).
 
-Houses all full-featured workspace panels so the floating Dynamic Island stays ultra-clean:
-  - Sidebar Session Management: + New Chat, conversation history list, Rename, Delete, Clear/Reset
-  - Conversation Thread: distinct left/right bubbles, avatars, sender names, HH:MM timestamps,
-    starter chips, named loading states, and actionable error cards with Retry
-  - Approvals Inbox: Approve / Edit / Deny / Always Approve
-  - Friends / Whitelist Manager (moved from Dynamic Island)
-  - Memory Manager (moved from Dynamic Island)
-  - Settings & Mood Controls: Dark/Light theme toggle, model picker, custom system prompt,
-    Silent Draft Mode toggle, 7 mascot emotion controls, and privacy/clear-history actions
+Flagship 3-pane AI Companion & Agent Hub with cohesive Light and Dark modes (0 MB Chromium):
+  - Left Sidebar: Phoenix mascot + v2.4 header, + New Agent Task CTA, Workspace nav with live
+    Approvals count badge, Active Tasks & Conversations list, and Phoenix Companion mini-card
+  - Top Telemetry & Mode Bar: live status pill, RAM/battery readout, Autonomous/Assisted/Manual
+    mode switcher, 1-click Light/Dark theme toggle, Inspector toggle, and Settings shortcut
+  - Center Workspace: Chat (Markdown/LaTeX bubbles, mid-chat quick-reply chips, named loading bar),
+    Approvals Inbox, Friends / Contact Whitelist (with tier badges & style notes), Memory & Knowledge
+    Base, and Settings & Mood (all 9 mascot emotions including waiting_user and loading_app)
+  - Right Live Inspector Rail: Live Screen & Target preview/capture, inline Pending Agent Actions
+    (1-click Approve/Deny), and Connected Tools & Integrations status
 """
 
 from __future__ import annotations
@@ -25,10 +26,12 @@ from phoenix_v2.ui.rich_text import render_markdown_latex_html
 
 if HAS_PYQT6:
     from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal  # type: ignore
+    from PyQt6.QtGui import QImage, QPixmap  # type: ignore
     from PyQt6.QtWidgets import (  # type: ignore
         QCheckBox,
         QComboBox,
         QFrame,
+        QGridLayout,
         QHBoxLayout,
         QInputDialog,
         QLabel,
@@ -38,6 +41,7 @@ if HAS_PYQT6:
         QPlainTextEdit,
         QPushButton,
         QScrollArea,
+        QSizePolicy,
         QStackedWidget,
         QVBoxLayout,
         QWidget,
@@ -45,11 +49,11 @@ if HAS_PYQT6:
 
 
 STARTER_PROMPTS = [
+    "Read my screen",
     "Check unread WhatsApp",
     "Set brightness to 60%",
     "Set volume to 50%",
     "Check battery",
-    "Find a Python tutorial on YouTube",
 ]
 
 QUICK_REPLIES = [
@@ -57,6 +61,110 @@ QUICK_REPLIES = [
     "Check battery",
     "Take a screenshot",
 ]
+
+THEME_PALETTES: dict[str, dict[str, str]] = {
+    "light": {
+        "window_bg": "#f4f6fa",
+        "sidebar_bg": "#f8fafc",
+        "topbar_bg": "#ffffff",
+        "card_bg": "#ffffff",
+        "card_alt_bg": "#f8fafc",
+        "border": "#e2e8f0",
+        "border_strong": "#cbd5e1",
+        "text_primary": "#0f172a",
+        "text_secondary": "#475569",
+        "text_muted": "#64748b",
+        "accent": "#f59e0b",
+        "accent_hover": "#d97706",
+        "accent_text": "#0f172a",
+        "accent_soft_bg": "#fef3c7",
+        "accent_soft_text": "#92400e",
+        "nav_active_bg": "#eef2f6",
+        "nav_hover_bg": "#f1f5f9",
+        "session_active_bg": "#eef2f6",
+        "session_active_text": "#0f172a",
+        "user_bubble_bg": "#2563eb",
+        "user_bubble_text": "#ffffff",
+        "user_meta_text": "#dbeafe",
+        "bot_bubble_bg": "#ffffff",
+        "bot_bubble_text": "#0f172a",
+        "bot_bubble_border": "#e2e8f0",
+        "input_bg": "#ffffff",
+        "chip_bg": "#f1f5f9",
+        "chip_border": "#dbe2ea",
+        "chip_hover_bg": "#e2e8f0",
+        "dyn_chip_bg": "#f3e8ff",
+        "dyn_chip_text": "#6b21a8",
+        "dyn_chip_border": "#c084fc",
+        "status_ok_bg": "#dcfce7",
+        "status_ok_text": "#15803d",
+        "status_warn_bg": "#fef3c7",
+        "status_warn_text": "#b45309",
+        "status_info_bg": "#e0e7ff",
+        "status_info_text": "#3730a3",
+        "error_bg": "#fef2f2",
+        "error_border": "#fca5a5",
+        "error_text": "#b91c1c",
+        "seg_bg": "#f1f5f9",
+        "seg_active_bg": "#ffffff",
+        "badge_bg": "#ef4444",
+        "badge_text": "#ffffff",
+        "scrollbar_handle": "#cbd5e1",
+    },
+    "dark": {
+        "window_bg": "#0b1120",
+        "sidebar_bg": "#0f172a",
+        "topbar_bg": "#111827",
+        "card_bg": "#141d2e",
+        "card_alt_bg": "#1e293b",
+        "border": "#1e293b",
+        "border_strong": "#334155",
+        "text_primary": "#f8fafc",
+        "text_secondary": "#cbd5e1",
+        "text_muted": "#94a3b8",
+        "accent": "#f59e0b",
+        "accent_hover": "#fbbf24",
+        "accent_text": "#0f172a",
+        "accent_soft_bg": "rgba(245, 158, 11, 0.16)",
+        "accent_soft_text": "#fbbf24",
+        "nav_active_bg": "#1e293b",
+        "nav_hover_bg": "#172235",
+        "session_active_bg": "rgba(245, 158, 11, 0.18)",
+        "session_active_text": "#fbbf24",
+        "user_bubble_bg": "#2563eb",
+        "user_bubble_text": "#ffffff",
+        "user_meta_text": "#bfdbfe",
+        "bot_bubble_bg": "#141d2e",
+        "bot_bubble_text": "#f8fafc",
+        "bot_bubble_border": "#263449",
+        "input_bg": "#141d2e",
+        "chip_bg": "#1e293b",
+        "chip_border": "#334155",
+        "chip_hover_bg": "#293548",
+        "dyn_chip_bg": "#3b0764",
+        "dyn_chip_text": "#f3e8ff",
+        "dyn_chip_border": "#a855f7",
+        "status_ok_bg": "rgba(34, 197, 94, 0.16)",
+        "status_ok_text": "#4ade80",
+        "status_warn_bg": "rgba(245, 158, 11, 0.18)",
+        "status_warn_text": "#fbbf24",
+        "status_info_bg": "rgba(99, 102, 241, 0.22)",
+        "status_info_text": "#a5b4fc",
+        "error_bg": "rgba(239, 68, 68, 0.14)",
+        "error_border": "#ef4444",
+        "error_text": "#fca5a5",
+        "seg_bg": "#1e293b",
+        "seg_active_bg": "#0f172a",
+        "badge_bg": "#ef4444",
+        "badge_text": "#ffffff",
+        "scrollbar_handle": "#334155",
+    },
+}
+
+
+def get_theme_palette(theme: str) -> dict[str, str]:
+    """Return the normalized palette dictionary for 'light' or 'dark'."""
+    return THEME_PALETTES["light"] if str(theme).strip().lower() == "light" else THEME_PALETTES["dark"]
 
 
 def discover_available_models() -> list[str]:
@@ -83,6 +191,25 @@ def format_timestamp(ts: Optional[float] = None) -> str:
     return time.strftime("%H:%M", time.localtime(ts if ts else time.time()))
 
 
+def _read_telemetry_summary() -> str:
+    """Lightweight non-blocking system RAM & battery summary (0 VRAM)."""
+    parts: list[str] = []
+    try:
+        from phoenix_v2.daemon.windows_sense import get_battery_status, get_system_ram_gb
+
+        used, _avail, total = get_system_ram_gb()
+        if total > 0:
+            parts.append(f"RAM: {used:.1f} / {total:.0f} GB")
+        batt = get_battery_status()
+        if isinstance(batt, dict) and batt.get("percent") is not None:
+            plug = "⚡" if batt.get("plugged_in") else ""
+            parts.append(f"Battery: {batt['percent']}%{plug}")
+    except Exception:
+        pass
+    parts.append("Local · Connected")
+    return "  ·  ".join(parts)
+
+
 def create_main_app_window(
     bus: EventBus,
     db: PhoenixDB,
@@ -101,30 +228,60 @@ def create_main_app_window(
             self.bus = bus
             self.db = db
             self.cfg = cfg
-            self.setWindowTitle("PHOENIX — Companion Hub")
-            self.resize(1040, 680)
-            self.setMinimumSize(820, 540)
+            self.setWindowTitle("PHOENIX — AI Companion & Agent Hub")
+            self.resize(1220, 760)
+            self.setMinimumSize(900, 580)
 
-            self._theme = self.db.get_setting("theme", "dark") or "dark"
+            self._theme = (self.db.get_setting("theme", "dark") or "dark").strip().lower()
+            if self._theme not in THEME_PALETTES:
+                self._theme = "dark"
             self._current_session_id: Optional[str] = None
             self._stream_label: Optional[QLabel] = None
             self._stream_buffer: str = ""
+            self._active_page_idx: int = 0
+            self._inspector_visible: bool = True
+            self._last_qr_options: list[str] = list(QUICK_REPLIES)
+            self._last_qr_dynamic: bool = False
+            self._status_state: str = "idle"
+            self._status_text: str = "Ready · Monitoring Screen 1"
+
+            cur_silent = (
+                self.db.get_setting(
+                    "silent_draft_mode",
+                    "1" if (self.cfg and self.cfg.silent_draft_mode) else "0",
+                )
+                == "1"
+            )
+            saved_mode = self.db.get_setting("agent_mode", "")
+            if saved_mode in ("autonomous", "assisted", "manual"):
+                self._agent_mode = saved_mode
+            else:
+                self._agent_mode = "assisted" if cur_silent else "autonomous"
 
             self._bridge = _MainSignalBridge()
             self._bridge.event_received.connect(self._on_bus_event)
+
             def _safe_emit(ev: Event) -> None:
                 try:
                     self._bridge.event_received.emit(ev)
                 except RuntimeError:
                     pass
+
             self.bus.subscribe(None, _safe_emit)
 
             self._build_ui()
             self._apply_theme(self._theme)
+            self._update_mode_buttons()
             self._refresh_sessions_list()
             self._refresh_approvals()
             self._refresh_friends()
             self._refresh_memories()
+            self._refresh_telemetry()
+
+            self._telemetry_timer = QTimer(self)
+            self._telemetry_timer.setInterval(8000)
+            self._telemetry_timer.timeout.connect(self._refresh_telemetry)
+            self._telemetry_timer.start()
 
             # Select most recent session or show clean starter screen
             sessions = self.db.list_sessions(limit=1)
@@ -133,44 +290,111 @@ def create_main_app_window(
             else:
                 self._render_empty_chat()
 
+        def closeEvent(self, event: Any) -> None:  # noqa: N802
+            try:
+                if hasattr(self, "_telemetry_timer") and self._telemetry_timer.isActive():
+                    self._telemetry_timer.stop()
+            except Exception:
+                pass
+            super().closeEvent(event)
+
+        def _pal(self) -> dict[str, str]:
+            return get_theme_palette(self._theme)
+
         # --- UI Construction ---
         def _build_ui(self) -> None:
             central = QWidget()
+            central.setObjectName("RootWindow")
             self.setCentralWidget(central)
             outer = QHBoxLayout(central)
             outer.setContentsMargins(0, 0, 0, 0)
             outer.setSpacing(0)
 
-            # Left Sidebar
+            # 1. Left Sidebar
             self.sidebar = QFrame()
-            self.sidebar.setFixedWidth(250)
+            self.sidebar.setFixedWidth(252)
             self.sidebar.setObjectName("Sidebar")
             sb = QVBoxLayout(self.sidebar)
-            sb.setContentsMargins(12, 14, 12, 12)
-            sb.setSpacing(8)
+            sb.setContentsMargins(14, 16, 14, 14)
+            sb.setSpacing(10)
 
+            # Brand header
             brand_row = QHBoxLayout()
-            self.rig = PhoenixRigWidget(size=34)
+            brand_row.setSpacing(10)
+            self.rig = PhoenixRigWidget(size=38)
+            brand_text = QVBoxLayout()
+            brand_text.setContentsMargins(0, 0, 0, 0)
+            brand_text.setSpacing(1)
             brand_lbl = QLabel("PHOENIX")
-            brand_lbl.setStyleSheet("font-size: 15px; font-weight: 900; letter-spacing: 0.8px;")
+            brand_lbl.setObjectName("BrandTitle")
+            brand_sub = QLabel("Companion Hub · v2.4")
+            brand_sub.setObjectName("MutedLabel")
+            brand_text.addWidget(brand_lbl)
+            brand_text.addWidget(brand_sub)
             brand_row.addWidget(self.rig)
-            brand_row.addWidget(brand_lbl, 1)
+            brand_row.addLayout(brand_text, 1)
             sb.addLayout(brand_row)
 
-            self.btn_new_chat = QPushButton("+ New Chat")
+            # Primary CTA
+            self.btn_new_chat = QPushButton("+ New Agent Task")
             self.btn_new_chat.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_new_chat.setObjectName("PrimaryBtn")
+            self.btn_new_chat.setMinimumHeight(38)
             self.btn_new_chat.clicked.connect(self._start_new_chat)
             sb.addWidget(self.btn_new_chat)
 
-            hist_hdr = QLabel("CONVERSATIONS")
-            hist_hdr.setStyleSheet("font-size: 10px; font-weight: 800; color: #94a3b8; margin-top: 6px;")
+            # Workspace Nav
+            nav_hdr = QLabel("WORKSPACE")
+            nav_hdr.setObjectName("SectionKicker")
+            sb.addWidget(nav_hdr)
+
+            self._nav_buttons: list[QPushButton] = []
+            self.appr_badge_lbl = QLabel("0")
+            self.appr_badge_lbl.setObjectName("CountBadge")
+            self.appr_badge_lbl.setVisible(False)
+            self.appr_badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            nav_specs = [
+                ("💬  Agent Chat", 0),
+                ("✅  Approvals Pending", 1),
+                ("👥  Friends / Whitelist", 2),
+                ("🧠  Memory & Knowledge", 3),
+                ("⚙  Settings && Mood", 4),
+            ]
+            for label, idx in nav_specs:
+                if idx == 1:
+                    row_w = QWidget()
+                    row_w.setObjectName("TransparentRow")
+                    rl = QHBoxLayout(row_w)
+                    rl.setContentsMargins(0, 0, 0, 0)
+                    rl.setSpacing(4)
+                    btn = QPushButton(label)
+                    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn.setObjectName("NavBtn")
+                    btn.clicked.connect(lambda _c, i=idx: self._switch_page(i))
+                    rl.addWidget(btn, 1)
+                    rl.addWidget(self.appr_badge_lbl)
+                    sb.addWidget(row_w)
+                    self._nav_buttons.append(btn)
+                else:
+                    btn = QPushButton(label)
+                    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn.setObjectName("NavBtn")
+                    btn.clicked.connect(lambda _c, i=idx: self._switch_page(i))
+                    sb.addWidget(btn)
+                    self._nav_buttons.append(btn)
+
+            # Active Tasks & Conversations
+            hist_hdr = QLabel("ACTIVE TASKS & CONVERSATIONS")
+            hist_hdr.setObjectName("SectionKicker")
             sb.addWidget(hist_hdr)
 
             self.sess_scroll = QScrollArea()
             self.sess_scroll.setWidgetResizable(True)
             self.sess_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.sess_scroll.setObjectName("SidebarScroll")
             self.sess_container = QWidget()
+            self.sess_container.setObjectName("SidebarScrollContent")
             self.sess_vbox = QVBoxLayout(self.sess_container)
             self.sess_vbox.setContentsMargins(0, 0, 0, 0)
             self.sess_vbox.setSpacing(4)
@@ -178,63 +402,249 @@ def create_main_app_window(
             self.sess_scroll.setWidget(self.sess_container)
             sb.addWidget(self.sess_scroll, 1)
 
-            nav_hdr = QLabel("WORKSPACE")
-            nav_hdr.setStyleSheet("font-size: 10px; font-weight: 800; color: #94a3b8; margin-top: 4px;")
-            sb.addWidget(nav_hdr)
-
-            self._nav_buttons: list[QPushButton] = []
-            nav_specs = [
-                ("💬  Chat", 0),
-                ("✅  Approvals", 1),
-                ("👥  Friends / Whitelist", 2),
-                ("🧠  Memory", 3),
-                ("⚙  Settings && Mood", 4),
-            ]
-            for label, idx in nav_specs:
-                btn = QPushButton(label)
-                btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn.setObjectName("NavBtn")
-                btn.clicked.connect(lambda _c, i=idx: self._switch_page(i))
-                sb.addWidget(btn)
-                self._nav_buttons.append(btn)
+            # Bottom Phoenix Companion Mini-Card
+            self.companion_card = QFrame()
+            self.companion_card.setObjectName("CompanionCard")
+            cc_lay = QHBoxLayout(self.companion_card)
+            cc_lay.setContentsMargins(10, 8, 10, 8)
+            cc_lay.setSpacing(8)
+            self.mini_rig = PhoenixRigWidget(size=28)
+            cc_txt = QVBoxLayout()
+            cc_txt.setContentsMargins(0, 0, 0, 0)
+            cc_txt.setSpacing(1)
+            cc_title = QLabel("Phoenix Companion")
+            cc_title.setObjectName("CardSubTitle")
+            self.companion_status_lbl = QLabel("Monitoring Screen 1")
+            self.companion_status_lbl.setObjectName("MutedLabel")
+            cc_txt.addWidget(cc_title)
+            cc_txt.addWidget(self.companion_status_lbl)
+            cc_lay.addWidget(self.mini_rig)
+            cc_lay.addLayout(cc_txt, 1)
+            sb.addWidget(self.companion_card)
 
             outer.addWidget(self.sidebar)
 
-            # Right Main Stack
+            # 2. Right Shell (Top Bar + Center/Inspector Split)
+            right_shell = QWidget()
+            right_shell.setObjectName("MainArea")
+            rs_lay = QVBoxLayout(right_shell)
+            rs_lay.setContentsMargins(0, 0, 0, 0)
+            rs_lay.setSpacing(0)
+
+            rs_lay.addWidget(self._build_top_bar())
+
+            body_row = QHBoxLayout()
+            body_row.setContentsMargins(0, 0, 0, 0)
+            body_row.setSpacing(0)
+
+            # Center Stacked Workspace
             self.stack = QStackedWidget()
+            self.stack.setObjectName("CenterStack")
             self.stack.addWidget(self._build_chat_page())       # 0
             self.stack.addWidget(self._build_approvals_page())  # 1
             self.stack.addWidget(self._build_friends_page())    # 2
             self.stack.addWidget(self._build_memory_page())     # 3
             self.stack.addWidget(self._build_settings_page())   # 4
-            outer.addWidget(self.stack, 1)
+            body_row.addWidget(self.stack, 1)
+
+            # Right Live Inspector Rail
+            self.inspector_rail = self._build_inspector_rail()
+            body_row.addWidget(self.inspector_rail)
+
+            rs_lay.addLayout(body_row, 1)
+            outer.addWidget(right_shell, 1)
 
             self._switch_page(0)
 
+        def _build_top_bar(self) -> QFrame:
+            bar = QFrame()
+            bar.setObjectName("TopBar")
+            bar.setFixedHeight(60)
+            hl = QHBoxLayout(bar)
+            hl.setContentsMargins(18, 8, 18, 8)
+            hl.setSpacing(12)
+
+            # Left: Status pill + Telemetry
+            st_col = QVBoxLayout()
+            st_col.setContentsMargins(0, 0, 0, 0)
+            st_col.setSpacing(2)
+            self.status_badge = QLabel("● Ready · Monitoring Screen 1")
+            self.status_badge.setObjectName("StatusPill")
+            self.status_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            self.telemetry_lbl = QLabel("Local · Connected")
+            self.telemetry_lbl.setObjectName("TelemetryLabel")
+            st_col.addWidget(self.status_badge)
+            st_col.addWidget(self.telemetry_lbl)
+            hl.addLayout(st_col)
+
+            hl.addStretch(1)
+
+            # Center: Segmented Mode Switcher
+            seg_frame = QFrame()
+            seg_frame.setObjectName("SegmentedWrap")
+            seg_lay = QHBoxLayout(seg_frame)
+            seg_lay.setContentsMargins(3, 3, 3, 3)
+            seg_lay.setSpacing(2)
+            self._mode_buttons: dict[str, QPushButton] = {}
+            for key, label in [
+                ("autonomous", "Autonomous Mode"),
+                ("assisted", "Assisted Mode"),
+                ("manual", "Manual"),
+            ]:
+                b = QPushButton(label)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setObjectName("SegBtn")
+                b.clicked.connect(lambda _c, m=key: self._set_agent_mode(m))
+                seg_lay.addWidget(b)
+                self._mode_buttons[key] = b
+            hl.addWidget(seg_frame)
+
+            hl.addStretch(1)
+
+            # Right: Quick Theme Toggle + Inspector Toggle + Settings
+            self.btn_theme_toggle = QPushButton("☀ Light")
+            self.btn_theme_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_theme_toggle.setObjectName("GhostBtn")
+            self.btn_theme_toggle.clicked.connect(self._toggle_theme_quick)
+            hl.addWidget(self.btn_theme_toggle)
+
+            self.btn_inspector_toggle = QPushButton("◧ Inspector")
+            self.btn_inspector_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_inspector_toggle.setObjectName("GhostBtn")
+            self.btn_inspector_toggle.clicked.connect(self._toggle_inspector)
+            hl.addWidget(self.btn_inspector_toggle)
+
+            btn_settings = QPushButton("⚙ Settings")
+            btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_settings.setObjectName("GhostBtn")
+            btn_settings.clicked.connect(lambda: self._switch_page(4))
+            hl.addWidget(btn_settings)
+            return bar
+
+        def _build_inspector_rail(self) -> QFrame:
+            rail = QFrame()
+            rail.setObjectName("InspectorRail")
+            rail.setFixedWidth(274)
+            rl = QVBoxLayout(rail)
+            rl.setContentsMargins(12, 14, 14, 14)
+            rl.setSpacing(12)
+
+            # Card 1: Live Screen & Target
+            scr_card = QFrame()
+            scr_card.setObjectName("Card")
+            sc_lay = QVBoxLayout(scr_card)
+            sc_lay.setContentsMargins(12, 10, 12, 10)
+            sc_lay.setSpacing(8)
+            sc_hdr = QLabel("Live Screen & Target")
+            sc_hdr.setObjectName("CardTitle")
+            sc_lay.addWidget(sc_hdr)
+
+            self.screen_preview_lbl = QLabel("Active Display Ready\nClick Re-capture for live preview")
+            self.screen_preview_lbl.setObjectName("ScreenPreview")
+            self.screen_preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.screen_preview_lbl.setFixedHeight(124)
+            self.screen_preview_lbl.setWordWrap(True)
+            sc_lay.addWidget(self.screen_preview_lbl)
+
+            sc_btns = QHBoxLayout()
+            sc_btns.setSpacing(6)
+            btn_recap = QPushButton("↻ Re-capture")
+            btn_recap.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_recap.setObjectName("GhostBtn")
+            btn_recap.clicked.connect(self._capture_screen_preview)
+            btn_read = QPushButton("Read Screen")
+            btn_read.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_read.setObjectName("PrimaryBtn")
+            btn_read.clicked.connect(lambda: self._send_prompt("Read my screen"))
+            sc_btns.addWidget(btn_recap, 1)
+            sc_btns.addWidget(btn_read, 1)
+            sc_lay.addLayout(sc_btns)
+            rl.addWidget(scr_card)
+
+            # Card 2: Pending Agent Actions
+            act_card = QFrame()
+            act_card.setObjectName("Card")
+            ac_lay = QVBoxLayout(act_card)
+            ac_lay.setContentsMargins(12, 10, 12, 10)
+            ac_lay.setSpacing(8)
+            ac_hdr = QLabel("Pending Agent Actions")
+            ac_hdr.setObjectName("CardTitle")
+            ac_lay.addWidget(ac_hdr)
+            self.rail_appr_vbox = QVBoxLayout()
+            self.rail_appr_vbox.setContentsMargins(0, 0, 0, 0)
+            self.rail_appr_vbox.setSpacing(6)
+            self.rail_appr_vbox.addStretch(1)
+            ac_lay.addLayout(self.rail_appr_vbox)
+            rl.addWidget(act_card)
+
+            # Card 3: Connected Tools & Integrations
+            tools_card = QFrame()
+            tools_card.setObjectName("Card")
+            tc_lay = QVBoxLayout(tools_card)
+            tc_lay.setContentsMargins(12, 10, 12, 10)
+            tc_lay.setSpacing(8)
+            tc_hdr = QLabel("Connected Tools & Integrations")
+            tc_hdr.setObjectName("CardTitle")
+            tc_lay.addWidget(tc_hdr)
+
+            tool_items = [
+                ("👁", "Vision Sidecar", "Qwen3-VL · Ready"),
+                ("💬", "WhatsApp Driver", "Connected"),
+                ("🌐", "Browser / Chrome", "Active"),
+                ("⚡", "System Shell", "RAM Guard Active"),
+            ]
+            for icon, name, status in tool_items:
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                ic = QLabel(icon)
+                ic.setFixedWidth(22)
+                ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                txt_col = QVBoxLayout()
+                txt_col.setContentsMargins(0, 0, 0, 0)
+                txt_col.setSpacing(0)
+                n_lbl = QLabel(name)
+                n_lbl.setObjectName("CardSubTitle")
+                s_lbl = QLabel(status)
+                s_lbl.setObjectName("ToolStatusOk")
+                txt_col.addWidget(n_lbl)
+                txt_col.addWidget(s_lbl)
+                row.addWidget(ic)
+                row.addLayout(txt_col, 1)
+                tc_lay.addLayout(row)
+
+            rl.addWidget(tools_card)
+            rl.addStretch(1)
+            return rail
+
         def _build_chat_page(self) -> QWidget:
             page = QWidget()
+            page.setObjectName("PageWidget")
             lay = QVBoxLayout(page)
-            lay.setContentsMargins(18, 14, 18, 14)
+            lay.setContentsMargins(18, 14, 16, 14)
             lay.setSpacing(10)
 
             # Header bar with session title + rename + clear
             hdr = QHBoxLayout()
+            hdr.setSpacing(8)
+            title_col = QVBoxLayout()
+            title_col.setContentsMargins(0, 0, 0, 0)
+            title_col.setSpacing(2)
             self.chat_title_lbl = QLabel("New Chat")
-            self.chat_title_lbl.setStyleSheet("font-size: 16px; font-weight: 800;")
-            self.status_badge = QLabel("Ready")
-            self.status_badge.setStyleSheet(
-                "background: rgba(34,197,94,0.18); color: #22c55e; border-radius: 10px; "
-                "padding: 3px 10px; font-size: 11px; font-weight: 700;"
-            )
+            self.chat_title_lbl.setObjectName("PageTitle")
+            self.chat_subtitle_lbl = QLabel("Local Windows 11 Agent · Zero-cloud execution")
+            self.chat_subtitle_lbl.setObjectName("MutedLabel")
+            title_col.addWidget(self.chat_title_lbl)
+            title_col.addWidget(self.chat_subtitle_lbl)
+            hdr.addLayout(title_col, 1)
+
             btn_rename = QPushButton("Rename")
             btn_rename.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_rename.setObjectName("GhostBtn")
             btn_rename.clicked.connect(self._rename_current_session)
             btn_clear = QPushButton("Clear Chat")
             btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_clear.setObjectName("GhostBtn")
             btn_clear.clicked.connect(self._clear_current_session)
-            hdr.addWidget(self.chat_title_lbl)
-            hdr.addWidget(self.status_badge)
-            hdr.addStretch(1)
             hdr.addWidget(btn_rename)
             hdr.addWidget(btn_clear)
             lay.addLayout(hdr)
@@ -243,10 +653,12 @@ def create_main_app_window(
             self.chat_scroll = QScrollArea()
             self.chat_scroll.setWidgetResizable(True)
             self.chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.chat_scroll.setObjectName("TransparentScroll")
             self.chat_container = QWidget()
+            self.chat_container.setObjectName("PageWidget")
             self.chat_vbox = QVBoxLayout(self.chat_container)
-            self.chat_vbox.setContentsMargins(4, 4, 4, 4)
-            self.chat_vbox.setSpacing(10)
+            self.chat_vbox.setContentsMargins(2, 4, 6, 4)
+            self.chat_vbox.setSpacing(12)
             self.chat_vbox.addStretch(1)
             self.chat_scroll.setWidget(self.chat_container)
             lay.addWidget(self.chat_scroll, 1)
@@ -260,13 +672,20 @@ def create_main_app_window(
             # Named loading indicator bar
             self.loading_lbl = QLabel("")
             self.loading_lbl.setVisible(False)
-            self.loading_lbl.setStyleSheet("color: #f59e0b; font-size: 12px; font-weight: 700; padding: 2px 6px;")
+            self.loading_lbl.setObjectName("LoadingBanner")
             lay.addWidget(self.loading_lbl)
 
-            # Input bar
-            inp_row = QHBoxLayout()
+            # Bottom Composer Card
+            composer = QFrame()
+            composer.setObjectName("ComposerCard")
+            inp_row = QHBoxLayout(composer)
+            inp_row.setContentsMargins(10, 8, 10, 8)
+            inp_row.setSpacing(8)
             self.chat_input = QLineEdit()
-            self.chat_input.setPlaceholderText("Ask Phoenix anything or give a PC command (e.g., set volume to 50%)...")
+            self.chat_input.setObjectName("ComposerInput")
+            self.chat_input.setPlaceholderText(
+                'Ask Phoenix anything or give a PC command (e.g., "read my screen" or "set volume to 50%")...'
+            )
             self.chat_input.returnPressed.connect(self._on_send_clicked)
             btn_send = QPushButton("Send")
             btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -274,29 +693,37 @@ def create_main_app_window(
             btn_send.clicked.connect(self._on_send_clicked)
             btn_stop = QPushButton("STOP")
             btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_stop.setStyleSheet("background: #ef4444; color: white; border: none; border-radius: 10px; padding: 8px 14px; font-weight: 800;")
+            btn_stop.setObjectName("DangerBtn")
             btn_stop.clicked.connect(lambda: self.bus.emit(EventType.STOP_REQUESTED, {}, source="main_app"))
             inp_row.addWidget(self.chat_input, 1)
             inp_row.addWidget(btn_send)
             inp_row.addWidget(btn_stop)
-            lay.addLayout(inp_row)
+            lay.addWidget(composer)
             return page
 
         def _build_approvals_page(self) -> QWidget:
             page = QWidget()
+            page.setObjectName("PageWidget")
             lay = QVBoxLayout(page)
-            lay.setContentsMargins(18, 14, 18, 14)
-            lay.setSpacing(10)
+            lay.setContentsMargins(20, 16, 20, 16)
+            lay.setSpacing(12)
+
             title = QLabel("Approval Inbox")
-            title.setStyleSheet("font-size: 17px; font-weight: 800;")
+            title.setObjectName("PageTitle")
+            sub = QLabel("Review, edit, or approve drafts and desktop actions before Phoenix executes them.")
+            sub.setObjectName("MutedLabel")
             lay.addWidget(title)
+            lay.addWidget(sub)
 
             self.appr_scroll = QScrollArea()
             self.appr_scroll.setWidgetResizable(True)
             self.appr_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.appr_scroll.setObjectName("TransparentScroll")
             self.appr_container = QWidget()
+            self.appr_container.setObjectName("PageWidget")
             self.appr_vbox = QVBoxLayout(self.appr_container)
-            self.appr_vbox.setSpacing(8)
+            self.appr_vbox.setContentsMargins(0, 0, 4, 0)
+            self.appr_vbox.setSpacing(10)
             self.appr_vbox.addStretch(1)
             self.appr_scroll.setWidget(self.appr_container)
             lay.addWidget(self.appr_scroll, 1)
@@ -304,18 +731,27 @@ def create_main_app_window(
 
         def _build_friends_page(self) -> QWidget:
             page = QWidget()
+            page.setObjectName("PageWidget")
             lay = QVBoxLayout(page)
-            lay.setContentsMargins(18, 14, 18, 14)
-            lay.setSpacing(10)
-            title = QLabel("Friends & Contact Whitelist")
-            title.setStyleSheet("font-size: 17px; font-weight: 800;")
-            lay.addWidget(title)
+            lay.setContentsMargins(20, 16, 20, 16)
+            lay.setSpacing(12)
 
-            form = QHBoxLayout()
+            title = QLabel("Friends & Contact Whitelist")
+            title.setObjectName("PageTitle")
+            sub = QLabel("Control who Phoenix can reply to automatically vs. ask your approval first, plus per-contact tone notes.")
+            sub.setObjectName("MutedLabel")
+            lay.addWidget(title)
+            lay.addWidget(sub)
+
+            form_card = QFrame()
+            form_card.setObjectName("Card")
+            form = QHBoxLayout(form_card)
+            form.setContentsMargins(12, 10, 12, 10)
+            form.setSpacing(8)
             self.fr_name = QLineEdit()
-            self.fr_name.setPlaceholderText("Contact name (e.g. Mummy Ji)")
+            self.fr_name.setPlaceholderText("Contact name (e.g. Papa, Mummy Ji)")
             self.fr_app = QComboBox()
-            self.fr_app.addItems(["whatsapp", "discord", "telegram", "instagram", "email"])
+            self.fr_app.addItems(["whatsapp", "snapchat", "discord", "telegram", "instagram", "email"])
             self.fr_tier = QComboBox()
             self.fr_tier.addItems([
                 TrustTier.TIER_1_FRIEND.value,
@@ -323,7 +759,7 @@ def create_main_app_window(
                 TrustTier.TIER_3_APPROVAL.value,
             ])
             self.fr_style = QLineEdit()
-            self.fr_style.setPlaceholderText("Reply style notes (optional)")
+            self.fr_style.setPlaceholderText("Reply style notes (e.g. Respectful, use 'aap')")
             btn_add = QPushButton("Save Contact")
             btn_add.setObjectName("PrimaryBtn")
             btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -333,14 +769,17 @@ def create_main_app_window(
             form.addWidget(self.fr_tier, 2)
             form.addWidget(self.fr_style, 2)
             form.addWidget(btn_add)
-            lay.addLayout(form)
+            lay.addWidget(form_card)
 
             self.fr_scroll = QScrollArea()
             self.fr_scroll.setWidgetResizable(True)
             self.fr_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.fr_scroll.setObjectName("TransparentScroll")
             self.fr_container = QWidget()
+            self.fr_container.setObjectName("PageWidget")
             self.fr_vbox = QVBoxLayout(self.fr_container)
-            self.fr_vbox.setSpacing(6)
+            self.fr_vbox.setContentsMargins(0, 0, 4, 0)
+            self.fr_vbox.setSpacing(8)
             self.fr_vbox.addStretch(1)
             self.fr_scroll.setWidget(self.fr_container)
             lay.addWidget(self.fr_scroll, 1)
@@ -348,14 +787,23 @@ def create_main_app_window(
 
         def _build_memory_page(self) -> QWidget:
             page = QWidget()
+            page.setObjectName("PageWidget")
             lay = QVBoxLayout(page)
-            lay.setContentsMargins(18, 14, 18, 14)
-            lay.setSpacing(10)
-            title = QLabel("Persistent Memory")
-            title.setStyleSheet("font-size: 17px; font-weight: 800;")
-            lay.addWidget(title)
+            lay.setContentsMargins(20, 16, 20, 16)
+            lay.setSpacing(12)
 
-            row = QHBoxLayout()
+            title = QLabel("Memory & Knowledge Base")
+            title.setObjectName("PageTitle")
+            sub = QLabel("Persistent facts and preferences Phoenix recalls across conversations.")
+            sub.setObjectName("MutedLabel")
+            lay.addWidget(title)
+            lay.addWidget(sub)
+
+            add_card = QFrame()
+            add_card.setObjectName("Card")
+            row = QHBoxLayout(add_card)
+            row.setContentsMargins(12, 10, 12, 10)
+            row.setSpacing(8)
             self.mem_input = QLineEdit()
             self.mem_input.setPlaceholderText("Add a fact or preference for Phoenix to remember...")
             self.mem_input.returnPressed.connect(self._add_memory)
@@ -365,30 +813,53 @@ def create_main_app_window(
             btn_add.clicked.connect(self._add_memory)
             row.addWidget(self.mem_input, 1)
             row.addWidget(btn_add)
-            lay.addLayout(row)
+            lay.addWidget(add_card)
 
             self.mem_scroll = QScrollArea()
             self.mem_scroll.setWidgetResizable(True)
             self.mem_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.mem_scroll.setObjectName("TransparentScroll")
             self.mem_container = QWidget()
+            self.mem_container.setObjectName("PageWidget")
             self.mem_vbox = QVBoxLayout(self.mem_container)
-            self.mem_vbox.setSpacing(6)
+            self.mem_vbox.setContentsMargins(0, 0, 4, 0)
+            self.mem_vbox.setSpacing(8)
             self.mem_vbox.addStretch(1)
             self.mem_scroll.setWidget(self.mem_container)
             lay.addWidget(self.mem_scroll, 1)
             return page
 
         def _build_settings_page(self) -> QWidget:
-            page = QWidget()
-            lay = QVBoxLayout(page)
-            lay.setContentsMargins(18, 14, 18, 14)
-            lay.setSpacing(12)
-            title = QLabel("Settings, Model & Mascot Controls")
-            title.setStyleSheet("font-size: 17px; font-weight: 800;")
-            lay.addWidget(title)
+            outer_scroll = QScrollArea()
+            outer_scroll.setWidgetResizable(True)
+            outer_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            outer_scroll.setObjectName("TransparentScroll")
 
-            # Theme + Silent Draft Mode
+            page = QWidget()
+            page.setObjectName("PageWidget")
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(20, 16, 20, 16)
+            lay.setSpacing(14)
+
+            title = QLabel("Settings, Model & Mascot Controls")
+            title.setObjectName("PageTitle")
+            sub = QLabel("Appearance, local GGUF brain selection, custom persona rules, and live mascot emotions.")
+            sub.setObjectName("MutedLabel")
+            lay.addWidget(title)
+            lay.addWidget(sub)
+
+            # Appearance & Safety Card
+            c1 = QFrame()
+            c1.setObjectName("Card")
+            c1_lay = QVBoxLayout(c1)
+            c1_lay.setContentsMargins(14, 12, 14, 12)
+            c1_lay.setSpacing(10)
+            c1_hdr = QLabel("Appearance & Safety")
+            c1_hdr.setObjectName("CardTitle")
+            c1_lay.addWidget(c1_hdr)
+
             row1 = QHBoxLayout()
+            row1.setSpacing(12)
             row1.addWidget(QLabel("Theme:"))
             self.theme_combo = QComboBox()
             self.theme_combo.addItems(["dark", "light"])
@@ -398,15 +869,29 @@ def create_main_app_window(
 
             self.silent_draft_cb = QCheckBox("Silent Draft Mode (never pop WhatsApp until Approved)")
             cur_silent = (
-                self.db.get_setting("silent_draft_mode", "1" if (self.cfg and self.cfg.silent_draft_mode) else "0") == "1"
+                self.db.get_setting(
+                    "silent_draft_mode",
+                    "1" if (self.cfg and self.cfg.silent_draft_mode) else "0",
+                )
+                == "1"
             )
             self.silent_draft_cb.setChecked(cur_silent)
             self.silent_draft_cb.toggled.connect(self._on_silent_draft_toggled)
             row1.addWidget(self.silent_draft_cb)
             row1.addStretch(1)
-            lay.addLayout(row1)
+            c1_lay.addLayout(row1)
+            lay.addWidget(c1)
 
-            # Model picker
+            # Brain Model & Custom Persona Card
+            c2 = QFrame()
+            c2.setObjectName("Card")
+            c2_lay = QVBoxLayout(c2)
+            c2_lay.setContentsMargins(14, 12, 14, 12)
+            c2_lay.setSpacing(10)
+            c2_hdr = QLabel("Local Brain & Persona Instructions")
+            c2_hdr.setObjectName("CardTitle")
+            c2_lay.addWidget(c2_hdr)
+
             row2 = QHBoxLayout()
             row2.addWidget(QLabel("Brain Model (.gguf):"))
             self.model_combo = QComboBox()
@@ -414,31 +899,43 @@ def create_main_app_window(
             if not models and self.cfg and self.cfg.brain_model_path:
                 models = [str(self.cfg.brain_model_path)]
             self.model_combo.addItems(models or ["(No local .gguf models found)"])
-            saved_model = self.db.get_setting("selected_model", str(self.cfg.brain_model_path) if (self.cfg and self.cfg.brain_model_path) else "")
+            saved_model = self.db.get_setting(
+                "selected_model",
+                str(self.cfg.brain_model_path) if (self.cfg and self.cfg.brain_model_path) else "",
+            )
             if saved_model in models:
                 self.model_combo.setCurrentText(saved_model)
             self.model_combo.currentTextChanged.connect(self._on_model_changed)
             row2.addWidget(self.model_combo, 1)
-            lay.addLayout(row2)
+            c2_lay.addLayout(row2)
 
-            # Custom System Prompt
-            lay.addWidget(QLabel("Custom System Instructions (appended to Phoenix's persona):"))
+            c2_lay.addWidget(QLabel("Custom System Instructions (appended to Phoenix's persona):"))
             self.sys_prompt_edit = QPlainTextEdit()
-            self.sys_prompt_edit.setFixedHeight(96)
+            self.sys_prompt_edit.setFixedHeight(92)
             self.sys_prompt_edit.setPlaceholderText("e.g., Always keep replies under 2 lines, use casual Hinglish...")
             self.sys_prompt_edit.setPlainText(self.db.get_setting("custom_system_prompt", ""))
-            lay.addWidget(self.sys_prompt_edit)
+            c2_lay.addWidget(self.sys_prompt_edit)
 
             btn_save_prompt = QPushButton("Save System Instructions")
             btn_save_prompt.setObjectName("PrimaryBtn")
             btn_save_prompt.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_save_prompt.clicked.connect(self._save_custom_prompt)
-            lay.addWidget(btn_save_prompt, alignment=Qt.AlignmentFlag.AlignLeft)
+            c2_lay.addWidget(btn_save_prompt, alignment=Qt.AlignmentFlag.AlignLeft)
+            lay.addWidget(c2)
 
-            # Mascot Emotion Controls (moved out of Dynamic Island!)
-            lay.addWidget(QLabel("Mascot Emotion Preview (syncs live with Dynamic Island):"))
-            mood_row = QHBoxLayout()
-            for mood_key, emoji in [
+            # Mascot Emotion Preview Card (all 9 moods!)
+            c3 = QFrame()
+            c3.setObjectName("Card")
+            c3_lay = QVBoxLayout(c3)
+            c3_lay.setContentsMargins(14, 12, 14, 12)
+            c3_lay.setSpacing(10)
+            c3_hdr = QLabel("Mascot Emotion Preview (syncs live with Dynamic Island)")
+            c3_hdr.setObjectName("CardTitle")
+            c3_lay.addWidget(c3_hdr)
+
+            mood_grid = QGridLayout()
+            mood_grid.setSpacing(8)
+            mood_specs = [
                 ("idle", "😊 Chill"),
                 ("thinking", "🤔 Think"),
                 ("working", "⚡ Zoom"),
@@ -446,81 +943,377 @@ def create_main_app_window(
                 ("sleepy", "😴 Sleepy"),
                 ("celebrate", "🎉 Yay"),
                 ("listening", "🎧 Vibe"),
-            ]:
+                ("waiting_user", "💬 Waiting"),
+                ("loading_app", "⏳ Loading"),
+            ]
+            for idx, (mood_key, emoji) in enumerate(mood_specs):
                 b = QPushButton(emoji)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setObjectName("ChipBtn")
                 b.clicked.connect(lambda _c, m=mood_key: self._trigger_mood(m))
-                mood_row.addWidget(b)
-            mood_row.addStretch(1)
-            lay.addLayout(mood_row)
+                mood_grid.addWidget(b, idx // 5, idx % 5)
+            c3_lay.addLayout(mood_grid)
+            lay.addWidget(c3)
 
-            # Privacy & Clear History
-            lay.addWidget(QLabel("Privacy & Data:"))
-            priv_row = QHBoxLayout()
+            # Privacy & Data Card
+            c4 = QFrame()
+            c4.setObjectName("Card")
+            c4_lay = QHBoxLayout(c4)
+            c4_lay.setContentsMargins(14, 12, 14, 12)
+            c4_lay.setSpacing(10)
+            p_txt = QVBoxLayout()
+            p_title = QLabel("Privacy & Conversation History")
+            p_title.setObjectName("CardTitle")
+            p_sub = QLabel("Clear saved chat sessions while keeping your contacts and persistent memories safe.")
+            p_sub.setObjectName("MutedLabel")
+            p_txt.addWidget(p_title)
+            p_txt.addWidget(p_sub)
+            c4_lay.addLayout(p_txt, 1)
             btn_clear_all = QPushButton("Clear All Chat History")
             btn_clear_all.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_clear_all.setStyleSheet("background: #ef4444; color: white; border: none; border-radius: 8px; padding: 7px 14px; font-weight: 700;")
+            btn_clear_all.setObjectName("DangerBtn")
             btn_clear_all.clicked.connect(self._clear_all_history)
-            priv_row.addWidget(btn_clear_all)
-            priv_row.addStretch(1)
-            lay.addLayout(priv_row)
+            c4_lay.addWidget(btn_clear_all)
+            lay.addWidget(c4)
 
             lay.addStretch(1)
-            return page
+            outer_scroll.setWidget(page)
+            return outer_scroll
 
-        # --- Theme ---
+        # --- Theme Engine ---
         def _apply_theme(self, theme: str) -> None:
-            self._theme = theme
-            if theme == "light":
-                self.setStyleSheet("""
-                    QMainWindow, QWidget { background: #f8fafc; color: #0f172a; font-family: 'Segoe UI', sans-serif; }
-                    #Sidebar { background: #e2e8f0; border-right: 1px solid #cbd5e1; }
-                    QLineEdit, QPlainTextEdit, QComboBox {
-                        background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1;
-                        border-radius: 8px; padding: 6px 10px;
-                    }
-                    #PrimaryBtn {
-                        background: #f59e0b; color: #0f172a; border: none; border-radius: 8px;
-                        padding: 7px 14px; font-weight: 800;
-                    }
-                    #NavBtn {
-                        background: transparent; color: #1e293b; border: none; text-align: left;
-                        padding: 7px 10px; border-radius: 8px; font-weight: 600;
-                    }
-                    #NavBtn:hover { background: #cbd5e1; }
-                    #ChipBtn {
-                        background: #e2e8f0; color: #0f172a; border: 1px solid #cbd5e1;
-                        border-radius: 12px; padding: 5px 10px; font-size: 11px; font-weight: 600;
-                    }
-                """)
+            self._theme = "light" if str(theme).strip().lower() == "light" else "dark"
+            p = self._pal()
+
+            if hasattr(self, "btn_theme_toggle"):
+                self.btn_theme_toggle.setText("🌙 Dark" if self._theme == "light" else "☀ Light")
+
+            self.setStyleSheet(f"""
+                QMainWindow, #RootWindow, #MainArea, #PageWidget, #CenterStack {{
+                    background: {p['window_bg']};
+                    color: {p['text_primary']};
+                    font-family: 'Segoe UI', sans-serif;
+                }}
+                QWidget {{
+                    color: {p['text_primary']};
+                    font-family: 'Segoe UI', sans-serif;
+                }}
+                QLabel {{
+                    background: transparent;
+                    color: {p['text_primary']};
+                }}
+                #Sidebar {{
+                    background: {p['sidebar_bg']};
+                    border-right: 1px solid {p['border']};
+                }}
+                #SidebarScroll, #SidebarScrollContent, #TransparentScroll, #TransparentRow {{
+                    background: transparent;
+                    border: none;
+                }}
+                #TopBar {{
+                    background: {p['topbar_bg']};
+                    border-bottom: 1px solid {p['border']};
+                }}
+                #InspectorRail {{
+                    background: {p['window_bg']};
+                    border-left: 1px solid {p['border']};
+                }}
+                #Card, #CompanionCard, #ComposerCard {{
+                    background: {p['card_bg']};
+                    border: 1px solid {p['border']};
+                    border-radius: 12px;
+                }}
+                #BrandTitle {{
+                    font-size: 16px;
+                    font-weight: 900;
+                    letter-spacing: 0.7px;
+                    color: {p['text_primary']};
+                }}
+                #PageTitle {{
+                    font-size: 19px;
+                    font-weight: 800;
+                    color: {p['text_primary']};
+                }}
+                #CardTitle {{
+                    font-size: 13px;
+                    font-weight: 800;
+                    color: {p['text_primary']};
+                }}
+                #CardSubTitle {{
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: {p['text_primary']};
+                }}
+                #SectionKicker {{
+                    font-size: 10px;
+                    font-weight: 800;
+                    letter-spacing: 0.6px;
+                    color: {p['text_muted']};
+                    margin-top: 6px;
+                }}
+                #MutedLabel {{
+                    font-size: 11px;
+                    color: {p['text_muted']};
+                }}
+                #TelemetryLabel {{
+                    font-size: 11px;
+                    color: {p['text_muted']};
+                    padding-left: 2px;
+                }}
+                #ToolStatusOk {{
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: {p['status_ok_text']};
+                }}
+                #ScreenPreview {{
+                    background: {p['card_alt_bg']};
+                    border: 1px dashed {p['border_strong']};
+                    border-radius: 8px;
+                    color: {p['text_muted']};
+                    font-size: 11px;
+                }}
+                #CountBadge {{
+                    background: {p['badge_bg']};
+                    color: {p['badge_text']};
+                    border-radius: 10px;
+                    padding: 2px 7px;
+                    font-size: 11px;
+                    font-weight: 800;
+                    min-width: 18px;
+                }}
+                #SegmentedWrap {{
+                    background: {p['seg_bg']};
+                    border: 1px solid {p['border']};
+                    border-radius: 10px;
+                }}
+                #SegBtn {{
+                    background: transparent;
+                    color: {p['text_secondary']};
+                    border: none;
+                    border-radius: 7px;
+                    padding: 5px 12px;
+                    font-size: 12px;
+                    font-weight: 600;
+                }}
+                #SegBtn:hover {{
+                    color: {p['text_primary']};
+                }}
+                #PrimaryBtn {{
+                    background: {p['accent']};
+                    color: {p['accent_text']};
+                    border: none;
+                    border-radius: 9px;
+                    padding: 7px 14px;
+                    font-size: 12px;
+                    font-weight: 800;
+                }}
+                #PrimaryBtn:hover {{
+                    background: {p['accent_hover']};
+                }}
+                #GhostBtn {{
+                    background: {p['card_bg']};
+                    color: {p['text_primary']};
+                    border: 1px solid {p['border_strong']};
+                    border-radius: 8px;
+                    padding: 6px 11px;
+                    font-size: 12px;
+                    font-weight: 600;
+                }}
+                #GhostBtn:hover {{
+                    background: {p['nav_hover_bg']};
+                }}
+                #DangerBtn {{
+                    background: #ef4444;
+                    color: #ffffff;
+                    border: none;
+                    border-radius: 9px;
+                    padding: 7px 14px;
+                    font-size: 12px;
+                    font-weight: 800;
+                }}
+                #DangerBtn:hover {{
+                    background: #dc2626;
+                }}
+                #NavBtn {{
+                    background: transparent;
+                    color: {p['text_secondary']};
+                    border: none;
+                    border-left: 3px solid transparent;
+                    text-align: left;
+                    padding: 8px 10px;
+                    border-radius: 8px;
+                    font-size: 13px;
+                    font-weight: 600;
+                }}
+                #NavBtn:hover {{
+                    background: {p['nav_hover_bg']};
+                    color: {p['text_primary']};
+                }}
+                #ChipBtn {{
+                    background: {p['chip_bg']};
+                    color: {p['text_primary']};
+                    border: 1px solid {p['chip_border']};
+                    border-radius: 13px;
+                    padding: 5px 11px;
+                    font-size: 11px;
+                    font-weight: 600;
+                }}
+                #ChipBtn:hover {{
+                    background: {p['chip_hover_bg']};
+                }}
+                #LoadingBanner {{
+                    color: {p['status_warn_text']};
+                    background: {p['status_warn_bg']};
+                    border-radius: 8px;
+                    padding: 5px 10px;
+                    font-size: 12px;
+                    font-weight: 700;
+                }}
+                QLineEdit, QPlainTextEdit, QComboBox {{
+                    background: {p['input_bg']};
+                    color: {p['text_primary']};
+                    border: 1px solid {p['border_strong']};
+                    border-radius: 8px;
+                    padding: 7px 10px;
+                    font-size: 13px;
+                }}
+                QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
+                    border: 1px solid {p['accent']};
+                }}
+                #ComposerInput {{
+                    border: none;
+                    background: transparent;
+                    padding: 4px 6px;
+                    font-size: 13px;
+                }}
+                QComboBox QAbstractItemView {{
+                    background: {p['card_bg']};
+                    color: {p['text_primary']};
+                    border: 1px solid {p['border_strong']};
+                    selection-background-color: {p['accent']};
+                    selection-color: {p['accent_text']};
+                }}
+                QCheckBox {{
+                    color: {p['text_primary']};
+                    spacing: 6px;
+                    font-size: 13px;
+                }}
+                QScrollBar:vertical {{
+                    background: transparent;
+                    width: 7px;
+                    margin: 2px 0;
+                }}
+                QScrollBar::handle:vertical {{
+                    background: {p['scrollbar_handle']};
+                    border-radius: 3px;
+                    min-height: 24px;
+                }}
+                QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                    height: 0px;
+                }}
+            """)
+
+            self._update_status_pill(self._status_state, self._status_text)
+            self._update_nav_styles()
+            self._update_mode_buttons()
+            self._set_quick_replies(self._last_qr_options, dynamic=self._last_qr_dynamic)
+
+        def _update_status_pill(self, state: str, text: str) -> None:
+            self._status_state = state
+            self._status_text = text
+            p = self._pal()
+            if state in ("waiting_user", "loading_app", "thinking", "working", "running", "executing"):
+                bg, fg = p["status_warn_bg"], p["status_warn_text"]
+                dot = "●"
             else:
-                self.setStyleSheet("""
-                    QMainWindow, QWidget { background: #0b1120; color: #f8fafc; font-family: 'Segoe UI', sans-serif; }
-                    #Sidebar { background: #0f172a; border-right: 1px solid #1e293b; }
-                    QLineEdit, QPlainTextEdit, QComboBox {
-                        background: #1e293b; color: #f8fafc; border: 1px solid #334155;
-                        border-radius: 8px; padding: 6px 10px;
-                    }
-                    #PrimaryBtn {
-                        background: #f59e0b; color: #0f172a; border: none; border-radius: 8px;
-                        padding: 7px 14px; font-weight: 800;
-                    }
-                    #NavBtn {
-                        background: transparent; color: #cbd5e1; border: none; text-align: left;
-                        padding: 7px 10px; border-radius: 8px; font-weight: 600;
-                    }
-                    #NavBtn:hover { background: #1e293b; color: #ffffff; }
-                    #ChipBtn {
-                        background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
-                        border-radius: 12px; padding: 5px 10px; font-size: 11px; font-weight: 600;
-                    }
-                    #ChipBtn:hover { background: #334155; }
-                """)
+                bg, fg = p["status_ok_bg"], p["status_ok_text"]
+                dot = "●"
+            display = text if text.startswith("●") else f"{dot} {text}"
+            self.status_badge.setText(display)
+            self.status_badge.setStyleSheet(
+                f"background: {bg}; color: {fg}; border-radius: 11px; "
+                f"padding: 3px 10px; font-size: 11px; font-weight: 700;"
+            )
+            if hasattr(self, "companion_status_lbl"):
+                clean = text.lstrip("● ").strip()
+                self.companion_status_lbl.setText(clean[:28])
+
+        def _update_nav_styles(self) -> None:
+            p = self._pal()
+            for idx, btn in enumerate(self._nav_buttons):
+                if idx == self._active_page_idx:
+                    btn.setStyleSheet(
+                        f"background: {p['nav_active_bg']}; color: {p['text_primary']}; "
+                        f"border: none; border-left: 3px solid {p['accent']}; "
+                        f"text-align: left; padding: 8px 10px; border-radius: 8px; "
+                        f"font-size: 13px; font-weight: 700;"
+                    )
+                else:
+                    btn.setStyleSheet("")
+
+        def _update_mode_buttons(self) -> None:
+            p = self._pal()
+            for key, btn in self._mode_buttons.items():
+                if key == self._agent_mode:
+                    btn.setStyleSheet(
+                        f"background: {p['seg_active_bg']}; color: {p['text_primary']}; "
+                        f"border: 1px solid {p['border']}; border-radius: 7px; "
+                        f"padding: 5px 12px; font-size: 12px; font-weight: 700;"
+                    )
+                else:
+                    btn.setStyleSheet("")
+
+        def _set_agent_mode(self, mode: str) -> None:
+            self._agent_mode = mode
+            self.db.set_setting("agent_mode", mode)
+            silent = mode != "autonomous"
+            if hasattr(self, "silent_draft_cb"):
+                self.silent_draft_cb.blockSignals(True)
+                self.silent_draft_cb.setChecked(silent)
+                self.silent_draft_cb.blockSignals(False)
+            self._on_silent_draft_toggled(silent)
+            self._update_mode_buttons()
+
+        def _toggle_theme_quick(self) -> None:
+            next_theme = "dark" if self._theme == "light" else "light"
+            self._on_theme_changed(next_theme)
+
+        def _toggle_inspector(self) -> None:
+            self._inspector_visible = not self._inspector_visible
+            self.inspector_rail.setVisible(self._inspector_visible and self._active_page_idx == 0)
+
+        def _refresh_telemetry(self) -> None:
+            if hasattr(self, "telemetry_lbl"):
+                self.telemetry_lbl.setText(_read_telemetry_summary())
+
+        def _capture_screen_preview(self) -> None:
+            try:
+                from PIL import ImageGrab  # type: ignore
+
+                img = ImageGrab.grab()
+                img.thumbnail((360, 200))
+                rgba = img.convert("RGBA")
+                data = rgba.tobytes("raw", "RGBA")
+                qimg = QImage(data, rgba.width, rgba.height, QImage.Format.Format_RGBA8888)
+                pix = QPixmap.fromImage(qimg)
+                self.screen_preview_lbl.setPixmap(
+                    pix.scaled(
+                        self.screen_preview_lbl.width() - 8,
+                        self.screen_preview_lbl.height() - 8,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+            except Exception:
+                self.screen_preview_lbl.setText("Screen capture unavailable\nClick Read Screen to ask Phoenix")
 
         # --- Navigation & Sessions ---
         def _switch_page(self, idx: int) -> None:
+            self._active_page_idx = idx
             self.stack.setCurrentIndex(idx)
+            self._update_nav_styles()
+            if hasattr(self, "inspector_rail"):
+                self.inspector_rail.setVisible(self._inspector_visible and idx == 0)
             if idx == 1:
                 self._refresh_approvals()
             elif idx == 2:
@@ -536,27 +1329,41 @@ def create_main_app_window(
 
         def _refresh_sessions_list(self) -> None:
             self._clear_layout(self.sess_vbox)
+            p = self._pal()
             sessions = self.db.list_sessions(limit=25)
             for s in sessions:
                 row_w = QWidget()
+                row_w.setObjectName("TransparentRow")
                 rl = QHBoxLayout(row_w)
-                rl.setContentsMargins(2, 2, 2, 2)
+                rl.setContentsMargins(0, 1, 0, 1)
                 rl.setSpacing(4)
                 sid = s["id"]
                 active = sid == self._current_session_id
-                btn = QPushButton(s["title"][:24])
+                prefix = "● " if active else "○ "
+                title_txt = s["title"][:24]
+                btn = QPushButton(f"{prefix}{title_txt}")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn.setStyleSheet(
-                    "background: rgba(245,158,11,0.25); color: #fbbf24; border: none; border-radius: 6px; text-align: left; padding: 5px 8px; font-weight: 700;"
-                    if active
-                    else "background: transparent; color: #cbd5e1; border: none; border-radius: 6px; text-align: left; padding: 5px 8px;"
-                )
+                if active:
+                    btn.setStyleSheet(
+                        f"background: {p['session_active_bg']}; color: {p['session_active_text']}; "
+                        f"border: 1px solid {p['border']}; border-radius: 8px; text-align: left; "
+                        f"padding: 6px 9px; font-size: 12px; font-weight: 700;"
+                    )
+                else:
+                    btn.setStyleSheet(
+                        f"QPushButton {{ background: transparent; color: {p['text_secondary']}; "
+                        f"border: none; border-radius: 8px; text-align: left; padding: 6px 9px; font-size: 12px; }}"
+                        f"QPushButton:hover {{ background: {p['nav_hover_bg']}; color: {p['text_primary']}; }}"
+                    )
                 btn.clicked.connect(lambda _c, s_id=sid: self._load_session(s_id))
 
                 btn_del = QPushButton("×")
                 btn_del.setFixedSize(22, 22)
                 btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_del.setStyleSheet("background: transparent; color: #94a3b8; border: none; font-weight: 800;")
+                btn_del.setStyleSheet(
+                    f"QPushButton {{ background: transparent; color: {p['text_muted']}; border: none; font-weight: 800; border-radius: 6px; }}"
+                    f"QPushButton:hover {{ background: {p['nav_hover_bg']}; color: #ef4444; }}"
+                )
                 btn_del.clicked.connect(lambda _c, s_id=sid: self._delete_session(s_id))
 
                 rl.addWidget(btn, 1)
@@ -572,7 +1379,7 @@ def create_main_app_window(
             self._switch_page(0)
             self.bus.emit(EventType.SESSION_CHANGED, {"session_id": sess["id"]}, source="main_app")
 
-        def _load_session(self, session_id: str) -> None:
+        def _load_session(self, session_id: str, *, switch_to_chat: bool = True) -> None:
             self._current_session_id = session_id
             sessions = {s["id"]: s for s in self.db.list_sessions(limit=50)}
             title = sessions.get(session_id, {}).get("title", "Chat")
@@ -589,7 +1396,8 @@ def create_main_app_window(
                         ts=t.get("ts"),
                     )
             self._refresh_sessions_list()
-            self._switch_page(0)
+            if switch_to_chat:
+                self._switch_page(0)
 
         def _rename_current_session(self) -> None:
             if not self._current_session_id:
@@ -617,23 +1425,32 @@ def create_main_app_window(
         # --- Chat Rendering ---
         def _render_empty_chat(self) -> None:
             self._clear_layout(self.chat_vbox)
-            box = QWidget()
+            box = QFrame()
+            box.setObjectName("Card")
             bl = QVBoxLayout(box)
+            bl.setContentsMargins(24, 28, 24, 28)
             bl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            bl.setSpacing(10)
+            bl.setSpacing(12)
+
             hdr = QLabel("What should we tackle next?")
-            hdr.setStyleSheet("font-size: 18px; font-weight: 800;")
+            hdr.setObjectName("PageTitle")
             hdr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            sub = QLabel("Ask a question, read your active screen, or run a desktop task locally.")
+            sub.setObjectName("MutedLabel")
+            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
             bl.addWidget(hdr)
+            bl.addWidget(sub)
 
             chips_row = QHBoxLayout()
             chips_row.setSpacing(8)
-            for p in STARTER_PROMPTS:
-                b = QPushButton(p)
+            chips_row.addStretch(1)
+            for p_txt in STARTER_PROMPTS:
+                b = QPushButton(p_txt)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setObjectName("ChipBtn")
-                b.clicked.connect(lambda _c, pr=p: self._send_prompt(pr))
+                b.clicked.connect(lambda _c, pr=p_txt: self._send_prompt(pr))
                 chips_row.addWidget(b)
+            chips_row.addStretch(1)
             bl.addLayout(chips_row)
             self.chat_vbox.insertWidget(0, box)
 
@@ -644,20 +1461,21 @@ def create_main_app_window(
                 if first_w and first_w.property("is_bubble") is None:
                     self._clear_layout(self.chat_vbox)
 
+            p = self._pal()
             row = QWidget()
+            row.setObjectName("TransparentRow")
             row.setProperty("is_bubble", True)
             hl = QHBoxLayout(row)
             hl.setContentsMargins(0, 0, 0, 0)
 
             card = QFrame()
             card.setObjectName("BubbleCard")
-            card.setMaximumWidth(640)
+            card.setMaximumWidth(680)
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(12, 8, 12, 8)
-            cl.setSpacing(4)
+            cl.setContentsMargins(14, 10, 14, 10)
+            cl.setSpacing(5)
 
             meta = QLabel(f"{'🧑 Yatharth' if is_user else '🔥 Phoenix'}  ·  {format_timestamp(ts)}")
-            meta.setStyleSheet("font-size: 10px; font-weight: 700; color: #94a3b8; background: transparent; border: none;")
             body = QLabel()
             if is_user:
                 body.setTextFormat(Qt.TextFormat.PlainText)
@@ -667,47 +1485,69 @@ def create_main_app_window(
                 body.setText(render_markdown_latex_html(text, dark=(self._theme != "light")))
             body.setWordWrap(True)
             body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            body.setStyleSheet("font-size: 13px; background: transparent; border: none;")
             cl.addWidget(meta)
             cl.addWidget(body)
 
             if is_user:
-                card.setStyleSheet("QFrame#BubbleCard { background: #2563eb; color: #ffffff; border: none; border-radius: 14px; }")
-                meta.setStyleSheet("font-size: 10px; font-weight: 700; color: #bfdbfe; background: transparent; border: none;")
-                body.setStyleSheet("font-size: 13px; color: #ffffff; background: transparent; border: none;")
+                card.setStyleSheet(
+                    f"QFrame#BubbleCard {{ background: {p['user_bubble_bg']}; color: {p['user_bubble_text']}; "
+                    f"border: none; border-radius: 14px; }}"
+                )
+                meta.setStyleSheet(
+                    f"font-size: 10px; font-weight: 700; color: {p['user_meta_text']}; background: transparent; border: none;"
+                )
+                body.setStyleSheet(
+                    f"font-size: 13px; color: {p['user_bubble_text']}; background: transparent; border: none;"
+                )
                 hl.addStretch(1)
                 hl.addWidget(card)
             else:
                 card.setStyleSheet(
-                    "QFrame#BubbleCard { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 14px; }"
-                    if self._theme == "light"
-                    else "QFrame#BubbleCard { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 14px; }"
+                    f"QFrame#BubbleCard {{ background: {p['bot_bubble_bg']}; color: {p['bot_bubble_text']}; "
+                    f"border: 1px solid {p['bot_bubble_border']}; border-radius: 14px; }}"
+                )
+                meta.setStyleSheet(
+                    f"font-size: 10px; font-weight: 700; color: {p['text_muted']}; background: transparent; border: none;"
+                )
+                body.setStyleSheet(
+                    f"font-size: 13px; color: {p['bot_bubble_text']}; background: transparent; border: none;"
                 )
                 hl.addWidget(card)
                 hl.addStretch(1)
 
             self.chat_vbox.insertWidget(self.chat_vbox.count() - 1, row)
-            QTimer.singleShot(30, Qt.TimerType.CoarseTimer, lambda: self.chat_scroll.verticalScrollBar().setValue(self.chat_scroll.verticalScrollBar().maximum()))
+            QTimer.singleShot(
+                30,
+                Qt.TimerType.CoarseTimer,
+                lambda: self.chat_scroll.verticalScrollBar().setValue(self.chat_scroll.verticalScrollBar().maximum()),
+            )
             return body
 
         def _add_error_card(self, message: str, retry_prompt: str) -> None:
+            p = self._pal()
             card = QFrame()
             card.setProperty("is_bubble", True)
-            card.setStyleSheet("background: rgba(239,68,68,0.16); border: 1px solid #ef4444; border-radius: 12px;")
+            card.setStyleSheet(
+                f"background: {p['error_bg']}; border: 1px solid {p['error_border']}; border-radius: 12px;"
+            )
             hl = QHBoxLayout(card)
-            hl.setContentsMargins(12, 8, 12, 8)
+            hl.setContentsMargins(12, 9, 12, 9)
             lbl = QLabel(f"⚠ {message}")
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: #fca5a5; font-size: 12px; background: transparent;")
+            lbl.setStyleSheet(f"color: {p['error_text']}; font-size: 12px; font-weight: 600; background: transparent;")
             hl.addWidget(lbl, 1)
             if retry_prompt:
                 btn = QPushButton("↻ Retry")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn.setStyleSheet("background: #ef4444; color: white; border: none; border-radius: 8px; padding: 5px 12px; font-weight: 700;")
-                btn.clicked.connect(lambda _c, p=retry_prompt: self._send_prompt(p))
+                btn.setObjectName("DangerBtn")
+                btn.clicked.connect(lambda _c, pr=retry_prompt: self._send_prompt(pr))
                 hl.addWidget(btn)
             self.chat_vbox.insertWidget(self.chat_vbox.count() - 1, card)
-            QTimer.singleShot(30, Qt.TimerType.CoarseTimer, lambda: self.chat_scroll.verticalScrollBar().setValue(self.chat_scroll.verticalScrollBar().maximum()))
+            QTimer.singleShot(
+                30,
+                Qt.TimerType.CoarseTimer,
+                lambda: self.chat_scroll.verticalScrollBar().setValue(self.chat_scroll.verticalScrollBar().maximum()),
+            )
 
         def _on_send_clicked(self) -> None:
             txt = self.chat_input.text().strip()
@@ -725,6 +1565,8 @@ def create_main_app_window(
             elif self.chat_title_lbl.text() == "New Chat":
                 self.db.rename_session(self._current_session_id, txt[:48])
                 self.chat_title_lbl.setText(txt[:48])
+            if self._active_page_idx != 0:
+                self._switch_page(0)
             self._add_message_bubble(txt, is_user=True)
             self.bus.emit(
                 EventType.USER_MESSAGE,
@@ -736,31 +1578,92 @@ def create_main_app_window(
         # --- Approvals / Friends / Memory / Settings Handlers ---
         def _refresh_approvals(self) -> None:
             self._clear_layout(self.appr_vbox)
+            if hasattr(self, "rail_appr_vbox"):
+                self._clear_layout(self.rail_appr_vbox)
             pending = self.db.list_pending_approvals()
-            if len(self._nav_buttons) > 1:
-                self._nav_buttons[1].setText(f"✅  Approvals ({len(pending)})" if pending else "✅  Approvals")
+            p = self._pal()
+
+            # Update sidebar badge
+            if hasattr(self, "appr_badge_lbl"):
+                self.appr_badge_lbl.setText(str(len(pending)))
+                self.appr_badge_lbl.setVisible(bool(pending))
+
+            # Update Right Inspector Rail inline approval card
+            if hasattr(self, "rail_appr_vbox"):
+                if not pending:
+                    empty_r = QLabel("No actions awaiting approval.")
+                    empty_r.setObjectName("MutedLabel")
+                    empty_r.setWordWrap(True)
+                    self.rail_appr_vbox.insertWidget(0, empty_r)
+                else:
+                    top = pending[0]
+                    t_lbl = QLabel(f"{top['target']} · {top['risk_reason']}")
+                    t_lbl.setObjectName("CardSubTitle")
+                    t_lbl.setWordWrap(True)
+                    c_lbl = QLabel(str(top["proposed_content"])[:120])
+                    c_lbl.setObjectName("MutedLabel")
+                    c_lbl.setWordWrap(True)
+                    b_row = QWidget()
+                    b_row.setObjectName("TransparentRow")
+                    b_hl = QHBoxLayout(b_row)
+                    b_hl.setContentsMargins(0, 4, 0, 0)
+                    b_hl.setSpacing(6)
+                    b_ok = QPushButton("Approve")
+                    b_ok.setCursor(Qt.CursorShape.PointingHandCursor)
+                    b_ok.setObjectName("PrimaryBtn")
+                    b_ok.clicked.connect(
+                        lambda _c, a=top["id"], txt=top["proposed_content"]: self._decide_approval(a, "APPROVED", txt)
+                    )
+                    b_no = QPushButton("Deny")
+                    b_no.setCursor(Qt.CursorShape.PointingHandCursor)
+                    b_no.setObjectName("GhostBtn")
+                    b_no.clicked.connect(
+                        lambda _c, a=top["id"], txt=top["proposed_content"]: self._decide_approval(a, "REJECTED", txt)
+                    )
+                    b_hl.addWidget(b_ok, 1)
+                    b_hl.addWidget(b_no, 1)
+                    self.rail_appr_vbox.insertWidget(0, t_lbl)
+                    self.rail_appr_vbox.insertWidget(1, c_lbl)
+                    self.rail_appr_vbox.insertWidget(2, b_row)
+
             if not pending:
-                lbl = QLabel("No pending approvals right now.")
-                lbl.setStyleSheet("color: #94a3b8; font-size: 13px;")
-                self.appr_vbox.insertWidget(0, lbl)
+                empty_card = QFrame()
+                empty_card.setObjectName("Card")
+                el = QVBoxLayout(empty_card)
+                el.setContentsMargins(18, 20, 18, 20)
+                lbl = QLabel("All caught up — no pending approvals right now.")
+                lbl.setObjectName("MutedLabel")
+                el.addWidget(lbl)
+                self.appr_vbox.insertWidget(0, empty_card)
                 return
+
             for item in pending:
                 card = QFrame()
-                card.setStyleSheet("background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 8px;")
+                card.setObjectName("Card")
                 vl = QVBoxLayout(card)
-                vl.addWidget(QLabel(f"Target: {item['target']}  ·  {item['risk_reason']}"))
+                vl.setContentsMargins(14, 12, 14, 12)
+                vl.setSpacing(8)
+                hdr_lbl = QLabel(f"Target: {item['target']}  ·  {item['risk_reason']}")
+                hdr_lbl.setObjectName("CardSubTitle")
+                hdr_lbl.setWordWrap(True)
+                vl.addWidget(hdr_lbl)
                 edit = QLineEdit(item["proposed_content"])
                 vl.addWidget(edit)
                 brow = QHBoxLayout()
+                brow.setSpacing(8)
                 aid = item["id"]
-                for label, dec, bg in [
-                    ("Approve", "APPROVED", "#22c55e"),
-                    ("Always Approve", "ALWAYS_APPROVE", "#3b82f6"),
-                    ("Deny", "REJECTED", "#ef4444"),
+                for label, dec, bg, fg in [
+                    ("Approve", "APPROVED", "#16a34a", "#ffffff"),
+                    ("Always Approve", "ALWAYS_APPROVE", "#2563eb", "#ffffff"),
+                    ("Deny", "REJECTED", p["card_alt_bg"], p["error_text"]),
                 ]:
                     b = QPushButton(label)
                     b.setCursor(Qt.CursorShape.PointingHandCursor)
-                    b.setStyleSheet(f"background: {bg}; color: white; border: none; border-radius: 7px; padding: 5px 12px; font-weight: 700;")
+                    border = f"1px solid {p['border_strong']}" if dec == "REJECTED" else "none"
+                    b.setStyleSheet(
+                        f"background: {bg}; color: {fg}; border: {border}; "
+                        f"border-radius: 8px; padding: 6px 13px; font-size: 12px; font-weight: 700;"
+                    )
                     b.clicked.connect(
                         lambda _c, a=aid, d=dec, e=edit: self._decide_approval(a, d, e.text())
                     )
@@ -793,19 +1696,68 @@ def create_main_app_window(
 
         def _refresh_friends(self) -> None:
             self._clear_layout(self.fr_vbox)
+            p = self._pal()
             contacts = self.db.list_contacts(limit=50)
             if not contacts:
-                lbl = QLabel("No whitelisted contacts yet.")
-                lbl.setStyleSheet("color: #94a3b8;")
-                self.fr_vbox.insertWidget(0, lbl)
+                empty_card = QFrame()
+                empty_card.setObjectName("Card")
+                el = QVBoxLayout(empty_card)
+                el.setContentsMargins(16, 16, 16, 16)
+                lbl = QLabel("No whitelisted contacts yet. Add a contact above to customize trust tier and tone.")
+                lbl.setObjectName("MutedLabel")
+                el.addWidget(lbl)
+                self.fr_vbox.insertWidget(0, empty_card)
                 return
             for c in contacts:
                 row = QFrame()
-                row.setStyleSheet("background: #1e293b; border-radius: 8px; padding: 6px;")
+                row.setObjectName("Card")
                 hl = QHBoxLayout(row)
-                hl.addWidget(QLabel(f"{c['name']} ({c['app']}) — {c['trust_tier']}"), 1)
+                hl.setContentsMargins(14, 10, 14, 10)
+                hl.setSpacing(10)
+
+                info_col = QVBoxLayout()
+                info_col.setContentsMargins(0, 0, 0, 0)
+                info_col.setSpacing(3)
+
+                top_line = QHBoxLayout()
+                top_line.setSpacing(8)
+                name_lbl = QLabel(str(c["name"]))
+                name_lbl.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {p['text_primary']};")
+                app_pill = QLabel(str(c["app"]).capitalize())
+                app_pill.setStyleSheet(
+                    f"background: {p['chip_bg']}; color: {p['text_secondary']}; border: 1px solid {p['border']}; "
+                    f"border-radius: 6px; padding: 1px 7px; font-size: 11px; font-weight: 600;"
+                )
+                tier_val = str(c["trust_tier"])
+                if tier_val == TrustTier.TIER_1_FRIEND.value:
+                    t_bg, t_fg = p["status_ok_bg"], p["status_ok_text"]
+                elif tier_val == TrustTier.TIER_2_BRIEF.value:
+                    t_bg, t_fg = p["status_warn_bg"], p["status_warn_text"]
+                else:
+                    t_bg, t_fg = p["status_info_bg"], p["status_info_text"]
+                tier_pill = QLabel(tier_val)
+                tier_pill.setStyleSheet(
+                    f"background: {t_bg}; color: {t_fg}; border-radius: 6px; "
+                    f"padding: 1px 8px; font-size: 11px; font-weight: 700;"
+                )
+                top_line.addWidget(name_lbl)
+                top_line.addWidget(app_pill)
+                top_line.addWidget(tier_pill)
+                top_line.addStretch(1)
+                info_col.addLayout(top_line)
+
+                notes = str(c.get("style_notes") or "").strip()
+                if notes:
+                    notes_lbl = QLabel(f"Style: {notes}")
+                    notes_lbl.setObjectName("MutedLabel")
+                    notes_lbl.setWordWrap(True)
+                    info_col.addWidget(notes_lbl)
+
+                hl.addLayout(info_col, 1)
+
                 btn = QPushButton("Remove")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setObjectName("GhostBtn")
                 btn.clicked.connect(lambda _c, n=c["name"], a=c["app"]: self._delete_friend(n, a))
                 hl.addWidget(btn)
                 self.fr_vbox.insertWidget(self.fr_vbox.count() - 1, row)
@@ -824,22 +1776,40 @@ def create_main_app_window(
 
         def _refresh_memories(self) -> None:
             self._clear_layout(self.mem_vbox)
+            p = self._pal()
             mems = self.db.recent_memories(limit=40)
             if not mems:
+                empty_card = QFrame()
+                empty_card.setObjectName("Card")
+                el = QVBoxLayout(empty_card)
+                el.setContentsMargins(16, 16, 16, 16)
                 lbl = QLabel("No saved memories yet.")
-                lbl.setStyleSheet("color: #94a3b8;")
-                self.mem_vbox.insertWidget(0, lbl)
+                lbl.setObjectName("MutedLabel")
+                el.addWidget(lbl)
+                self.mem_vbox.insertWidget(0, empty_card)
                 return
             for m in mems:
                 row = QFrame()
-                row.setStyleSheet("background: #1e293b; border-radius: 8px; padding: 6px;")
+                row.setObjectName("Card")
                 hl = QHBoxLayout(row)
+                hl.setContentsMargins(14, 10, 14, 10)
+                hl.setSpacing(10)
                 lbl = QLabel(m["summary"])
                 lbl.setWordWrap(True)
+                lbl.setStyleSheet(f"font-size: 13px; color: {p['text_primary']};")
                 hl.addWidget(lbl, 1)
+                tags = str(m.get("tags") or "").strip()
+                if tags:
+                    tag_lbl = QLabel(tags)
+                    tag_lbl.setStyleSheet(
+                        f"background: {p['chip_bg']}; color: {p['text_muted']}; border-radius: 6px; "
+                        f"padding: 2px 7px; font-size: 10px; font-weight: 600;"
+                    )
+                    hl.addWidget(tag_lbl)
                 btn = QPushButton("×")
-                btn.setFixedSize(24, 24)
+                btn.setFixedSize(26, 26)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setObjectName("GhostBtn")
                 btn.clicked.connect(lambda _c, mid=int(m["id"]): self._delete_memory(mid))
                 hl.addWidget(btn)
                 self.mem_vbox.insertWidget(self.mem_vbox.count() - 1, row)
@@ -849,14 +1819,33 @@ def create_main_app_window(
             self._refresh_memories()
 
         def _on_theme_changed(self, theme: str) -> None:
-            self.db.set_setting("theme", theme)
-            self._apply_theme(theme)
-            self.bus.emit(EventType.SETTINGS_CHANGED, {"theme": theme}, source="main_app")
+            norm = "light" if str(theme).strip().lower() == "light" else "dark"
+            self.db.set_setting("theme", norm)
+            if hasattr(self, "theme_combo") and self.theme_combo.currentText() != norm:
+                self.theme_combo.blockSignals(True)
+                self.theme_combo.setCurrentText(norm)
+                self.theme_combo.blockSignals(False)
+            self._apply_theme(norm)
+            self._refresh_sessions_list()
+            self._refresh_approvals()
+            self._refresh_friends()
+            self._refresh_memories()
+            if self._current_session_id:
+                self._load_session(self._current_session_id, switch_to_chat=False)
+            self.bus.emit(EventType.SETTINGS_CHANGED, {"theme": norm}, source="main_app")
 
         def _on_silent_draft_toggled(self, checked: bool) -> None:
             self.db.set_setting("silent_draft_mode", "1" if checked else "0")
             if self.cfg is not None:
                 self.cfg.silent_draft_mode = bool(checked)
+            if not checked and self._agent_mode != "autonomous":
+                self._agent_mode = "autonomous"
+                self.db.set_setting("agent_mode", "autonomous")
+                self._update_mode_buttons()
+            elif checked and self._agent_mode == "autonomous":
+                self._agent_mode = "assisted"
+                self.db.set_setting("agent_mode", "assisted")
+                self._update_mode_buttons()
             self.bus.emit(EventType.SETTINGS_CHANGED, {"silent_draft_mode": bool(checked)}, source="main_app")
 
         def _on_model_changed(self, path_str: str) -> None:
@@ -869,11 +1858,13 @@ def create_main_app_window(
         def _save_custom_prompt(self) -> None:
             txt = self.sys_prompt_edit.toPlainText().strip()
             self.db.set_setting("custom_system_prompt", txt)
-            self.status_badge.setText("Instructions saved")
+            self._update_status_pill("idle", "Instructions saved")
             self.bus.emit(EventType.SETTINGS_CHANGED, {"custom_system_prompt": txt}, source="main_app")
 
         def _trigger_mood(self, mood: str) -> None:
             self.rig.set_mood(mood)
+            if hasattr(self, "mini_rig"):
+                self.mini_rig.set_mood(mood)
             self.bus.emit(EventType.MOOD_OVERRIDE, {"mood": mood}, source="main_app")
 
         def _clear_all_history(self) -> None:
@@ -890,6 +1881,8 @@ def create_main_app_window(
                 self.bus.emit(EventType.SESSION_CHANGED, {"session_id": None}, source="main_app")
 
         def _set_quick_replies(self, options: list[str], *, dynamic: bool = False) -> None:
+            self._last_qr_options = list(options) if options else list(QUICK_REPLIES)
+            self._last_qr_dynamic = bool(dynamic and options)
             while self._qr_layout.count():
                 item = self._qr_layout.takeAt(0)
                 w = item.widget()
@@ -897,16 +1890,18 @@ def create_main_app_window(
                     w.deleteLater()
             items = [str(o).strip() for o in options if str(o).strip()][:5] if options else list(QUICK_REPLIES)
             is_dyn = bool(dynamic and options)
+            p = self._pal()
             for prompt in items:
                 chip = QPushButton(prompt)
                 chip.setCursor(Qt.CursorShape.PointingHandCursor)
                 chip.setObjectName("ChipBtn")
                 if is_dyn:
                     chip.setStyleSheet(
-                        "background: #581c87; color: #f3e8ff; border: 1px solid #a855f7;"
-                        " border-radius: 12px; padding: 5px 12px; font-weight: 700;"
+                        f"background: {p['dyn_chip_bg']}; color: {p['dyn_chip_text']}; "
+                        f"border: 1px solid {p['dyn_chip_border']}; border-radius: 13px; "
+                        f"padding: 5px 12px; font-size: 11px; font-weight: 700;"
                     )
-                chip.clicked.connect(lambda _c, p=prompt: self._send_prompt(p))
+                chip.clicked.connect(lambda _c, pr=prompt: self._send_prompt(pr))
                 self._qr_layout.addWidget(chip)
             self._qr_layout.addStretch(1)
 
@@ -924,22 +1919,27 @@ def create_main_app_window(
                 if st == "waiting_user":
                     self.loading_lbl.setText(f"💬 {label or 'Waiting for your reply...'}")
                     self.loading_lbl.setVisible(True)
-                    self.status_badge.setText(label or "Waiting for you...")
+                    self._update_status_pill(st, label or "Waiting for your reply...")
                     self.rig.set_mood("waiting_user")
+                    self.mini_rig.set_mood("waiting_user")
                 elif st == "loading_app":
                     self.loading_lbl.setText(f"⏳ {label or 'Waiting for app to load...'}")
                     self.loading_lbl.setVisible(True)
-                    self.status_badge.setText(label or "Loading app...")
+                    self._update_status_pill(st, label or "Loading app...")
                     self.rig.set_mood("loading_app")
+                    self.mini_rig.set_mood("loading_app")
                 elif st in ("thinking", "working", "running", "executing"):
                     self.loading_lbl.setText(f"⏳ {label or 'Thinking...'}")
                     self.loading_lbl.setVisible(True)
-                    self.status_badge.setText(label or "Working...")
-                    self.rig.set_mood("thinking" if st == "thinking" else "working")
+                    self._update_status_pill(st, label or "Working...")
+                    mood = "thinking" if st == "thinking" else "working"
+                    self.rig.set_mood(mood)
+                    self.mini_rig.set_mood(mood)
                 else:
                     self.loading_lbl.setVisible(False)
-                    self.status_badge.setText("Ready")
+                    self._update_status_pill("idle", "Ready · Monitoring Screen 1")
                     self.rig.set_mood("idle")
+                    self.mini_rig.set_mood("idle")
             elif ev.type == EventType.ASSISTANT_STREAM_START:
                 ev_sid = ev.payload.get("session_id")
                 if self._current_session_id and ev_sid != self._current_session_id:
@@ -956,7 +1956,9 @@ def create_main_app_window(
                         self._stream_buffer = ""
                         self._stream_label = self._add_message_bubble("", is_user=False)
                     self._stream_buffer += chunk
-                    self._stream_label.setText(render_markdown_latex_html(self._stream_buffer + "▌", dark=(self._theme != "light")))
+                    self._stream_label.setText(
+                        render_markdown_latex_html(self._stream_buffer + "▌", dark=(self._theme != "light"))
+                    )
             elif ev.type == EventType.ASSISTANT_STREAM_END:
                 ev_sid = ev.payload.get("session_id")
                 if self._current_session_id and ev_sid != self._current_session_id:

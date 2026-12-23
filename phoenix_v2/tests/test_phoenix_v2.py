@@ -683,11 +683,39 @@ class TestPhoenixV2(unittest.TestCase):
             main_win = island._main_window
             self.assertFalse(main_win.grab().isNull())
 
-            # Exercise Main App theme toggle, memory add, and nav tabs
+            # Exercise Main App v2.4 palettes, Friends/Memory/Approvals/Settings tabs,
+            # Light <-> Dark quick toggle, Inspector toggle, and Autonomous/Assisted/Manual modes
+            from phoenix_v2.config import TrustTier
+            from phoenix_v2.ui.main_app import THEME_PALETTES
+
+            self.assertEqual(THEME_PALETTES["light"]["card_bg"], "#ffffff")
+            self.assertEqual(THEME_PALETTES["light"]["text_primary"], "#0f172a")
+            self.assertEqual(THEME_PALETTES["dark"]["text_primary"], "#f8fafc")
+
+            self.db.upsert_contact("Papa", app="whatsapp", trust_tier=TrustTier.TIER_3_APPROVAL, style_notes="Always use aap")
+            self.db.add_memory_unique("Prefer concise Hinglish replies", tags="manual")
+
+            for page_idx in (0, 1, 2, 3, 4, 0):
+                main_win._switch_page(page_idx)
+                app.processEvents()
+                self.assertFalse(main_win.grab().isNull())
+
             main_win._on_theme_changed("light")
             app.processEvents()
+            self.assertEqual(main_win._theme, "light")
             self.assertFalse(main_win.grab().isNull())
-            main_win._on_theme_changed("dark")
+
+            main_win._toggle_theme_quick()
+            app.processEvents()
+            self.assertEqual(main_win._theme, "dark")
+
+            main_win._set_agent_mode("assisted")
+            self.assertTrue(self.cfg.silent_draft_mode)
+            main_win._set_agent_mode("autonomous")
+            self.assertFalse(self.cfg.silent_draft_mode)
+            main_win._toggle_inspector()
+            self.assertFalse(main_win.inspector_rail.isVisible())
+
             main_win.close()
             island.close()
             app.processEvents()
