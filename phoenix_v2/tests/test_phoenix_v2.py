@@ -724,6 +724,13 @@ class TestPhoenixV2(unittest.TestCase):
             self.assertEqual(self.db.get_setting("accent_color"), "#8b5cf6")
             self.assertFalse(main_win.grab().isNull())
 
+            from phoenix_v2.ui.ui_kit import hex_to_colorref, make_vector_icon
+
+            self.assertEqual(hex_to_colorref("#112233"), 0x00332211)
+            self.assertFalse(make_vector_icon("sliders", "#f8fafc", 16).isNull())
+            main_win._on_backdrop_changed("mica")
+            self.assertEqual(self.db.get_setting("window_backdrop"), "mica")
+
             main_win._set_agent_mode("assisted")
             self.assertTrue(self.cfg.silent_draft_mode)
             main_win._set_agent_mode("autonomous")

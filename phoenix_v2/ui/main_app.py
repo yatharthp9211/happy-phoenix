@@ -23,9 +23,10 @@ from phoenix_v2.daemon.event_bus import Event, EventBus, EventType
 from phoenix_v2.memory.db import PhoenixDB
 from phoenix_v2.ui.phoenix_rig import HAS_PYQT6, MOOD_PRESETS, PhoenixRigWidget
 from phoenix_v2.ui.rich_text import render_markdown_latex_html
+from phoenix_v2.ui.ui_kit import apply_windows11_backdrop, make_icon_pixmap, make_vector_icon
 
 if HAS_PYQT6:
-    from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal  # type: ignore
+    from PyQt6.QtCore import QObject, QSize, Qt, QTimer, pyqtSignal  # type: ignore
     from PyQt6.QtGui import QColor, QImage, QPixmap  # type: ignore
     from PyQt6.QtWidgets import (  # type: ignore
         QCheckBox,
@@ -295,7 +296,7 @@ def _read_telemetry_summary() -> str:
             parts.append(f"RAM: {used:.1f} / {total:.0f} GB")
         batt = get_battery_status()
         if isinstance(batt, dict) and batt.get("percent") is not None:
-            plug = "⚡" if batt.get("plugged_in") else ""
+            plug = " (Charging)" if batt.get("plugged_in") else ""
             parts.append(f"Battery: {batt['percent']}%{plug}")
     except Exception:
         pass
@@ -329,8 +330,11 @@ def create_main_app_window(
             if self._theme not in THEME_PALETTES:
                 self._theme = "dark"
             self._accent_color = normalize_hex_color(self.db.get_setting("accent_color", DEFAULT_ACCENT_COLOR))
+            self._backdrop = (self.db.get_setting("window_backdrop", "acrylic") or "acrylic").strip().lower()
             self._shadow_targets: list[tuple[Any, int, int]] = []
             self._accent_swatch_buttons: dict[str, QPushButton] = {}
+            self._nav_icon_names: list[str] = []
+            self._tool_icon_badges: list[tuple[QLabel, str]] = []
             self._current_session_id: Optional[str] = None
             self._stream_label: Optional[QLabel] = None
             self._stream_buffer: str = ""
@@ -386,6 +390,10 @@ def create_main_app_window(
             else:
                 self._render_empty_chat()
 
+        def showEvent(self, event: Any) -> None:  # noqa: N802
+            super().showEvent(event)
+            self._apply_native_backdrop()
+
         def closeEvent(self, event: Any) -> None:  # noqa: N802
             try:
                 if hasattr(self, "_telemetry_timer") and self._telemetry_timer.isActive():
@@ -396,6 +404,62 @@ def create_main_app_window(
 
         def _pal(self) -> dict[str, str]:
             return get_theme_palette(self._theme, self._accent_color)
+
+        def _apply_native_backdrop(self) -> None:
+            try:
+                p = self._pal()
+                apply_windows11_backdrop(
+                    int(self.winId()),
+                    dark=(self._theme != "light"),
+                    caption_hex=p["topbar_bg"],
+                    text_hex=p["text_primary"],
+                    border_hex=p["border"],
+                    backdrop=self._backdrop,
+                )
+            except Exception:
+                pass
+
+        def _refresh_icons(self) -> None:
+            p = self._pal()
+            icon_sz = QSize(15, 15)
+            if hasattr(self, "btn_new_chat"):
+                self.btn_new_chat.setIcon(make_vector_icon("plus", p["accent_text"], 15))
+                self.btn_new_chat.setIconSize(icon_sz)
+            if hasattr(self, "btn_theme_toggle"):
+                is_light = self._theme == "light"
+                self.btn_theme_toggle.setText("Dark" if is_light else "Light")
+                self.btn_theme_toggle.setIcon(make_vector_icon("moon" if is_light else "sun", p["text_primary"], 15))
+                self.btn_theme_toggle.setIconSize(icon_sz)
+            if hasattr(self, "btn_inspector_toggle"):
+                self.btn_inspector_toggle.setIcon(make_vector_icon("panel_right", p["text_primary"], 15))
+                self.btn_inspector_toggle.setIconSize(icon_sz)
+            if hasattr(self, "btn_top_settings"):
+                self.btn_top_settings.setIcon(make_vector_icon("sliders", p["text_primary"], 15))
+                self.btn_top_settings.setIconSize(icon_sz)
+            if hasattr(self, "btn_recap"):
+                self.btn_recap.setIcon(make_vector_icon("refresh", p["text_primary"], 14))
+                self.btn_recap.setIconSize(QSize(14, 14))
+            if hasattr(self, "btn_read_screen"):
+                self.btn_read_screen.setIcon(make_vector_icon("screen", p["accent_text"], 14))
+                self.btn_read_screen.setIconSize(QSize(14, 14))
+            if hasattr(self, "btn_send"):
+                self.btn_send.setIcon(make_vector_icon("send", p["accent_text"], 14))
+                self.btn_send.setIconSize(QSize(14, 14))
+            if hasattr(self, "btn_stop"):
+                self.btn_stop.setIcon(make_vector_icon("stop", "#ffffff", 13))
+                self.btn_stop.setIconSize(QSize(13, 13))
+            if hasattr(self, "btn_custom_accent"):
+                self.btn_custom_accent.setIcon(make_vector_icon("palette", p["text_primary"], 14))
+                self.btn_custom_accent.setIconSize(QSize(14, 14))
+            for lbl, icon_name in self._tool_icon_badges:
+                try:
+                    lbl.setPixmap(make_icon_pixmap(icon_name, p["accent_soft_text"], 15))
+                    lbl.setStyleSheet(
+                        f"background: {p['accent_soft_bg']}; border: 1px solid {p['accent_soft_border']}; "
+                        f"border-radius: 8px;"
+                    )
+                except RuntimeError:
+                    continue
 
         def _add_elevation(self, widget: QWidget, blur: int = 18, y_offset: int = 4) -> None:
             eff = QGraphicsDropShadowEffect(widget)
@@ -455,7 +519,7 @@ def create_main_app_window(
             sb.addLayout(brand_row)
 
             # Primary CTA
-            self.btn_new_chat = QPushButton("+ New Agent Task")
+            self.btn_new_chat = QPushButton("  New Agent Task")
             self.btn_new_chat.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_new_chat.setObjectName("PrimaryBtn")
             self.btn_new_chat.setMinimumHeight(38)
@@ -469,19 +533,21 @@ def create_main_app_window(
             sb.addWidget(nav_hdr)
 
             self._nav_buttons: list[QPushButton] = []
+            self._nav_icon_names = []
             self.appr_badge_lbl = QLabel("0")
             self.appr_badge_lbl.setObjectName("CountBadge")
             self.appr_badge_lbl.setVisible(False)
             self.appr_badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
             nav_specs = [
-                ("💬  Agent Chat", 0),
-                ("✅  Approvals Pending", 1),
-                ("👥  Friends / Whitelist", 2),
-                ("🧠  Memory & Knowledge", 3),
-                ("⚙  Settings && Mood", 4),
+                ("chat", "  Agent Chat", 0),
+                ("check_circle", "  Approvals Pending", 1),
+                ("users", "  Friends / Whitelist", 2),
+                ("brain", "  Memory & Knowledge", 3),
+                ("sliders", "  Settings && Mood", 4),
             ]
-            for label, idx in nav_specs:
+            for icon_name, label, idx in nav_specs:
+                self._nav_icon_names.append(icon_name)
                 if idx == 1:
                     row_w = QWidget()
                     row_w.setObjectName("TransparentRow")
@@ -623,23 +689,23 @@ def create_main_app_window(
             hl.addStretch(1)
 
             # Right: Quick Theme Toggle + Inspector Toggle + Settings
-            self.btn_theme_toggle = QPushButton("☀ Light")
+            self.btn_theme_toggle = QPushButton("Light")
             self.btn_theme_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_theme_toggle.setObjectName("GhostBtn")
             self.btn_theme_toggle.clicked.connect(self._toggle_theme_quick)
             hl.addWidget(self.btn_theme_toggle)
 
-            self.btn_inspector_toggle = QPushButton("◧ Inspector")
+            self.btn_inspector_toggle = QPushButton(" Inspector")
             self.btn_inspector_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_inspector_toggle.setObjectName("GhostBtn")
             self.btn_inspector_toggle.clicked.connect(self._toggle_inspector)
             hl.addWidget(self.btn_inspector_toggle)
 
-            btn_settings = QPushButton("⚙ Settings")
-            btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_settings.setObjectName("GhostBtn")
-            btn_settings.clicked.connect(lambda: self._switch_page(4))
-            hl.addWidget(btn_settings)
+            self.btn_top_settings = QPushButton(" Settings")
+            self.btn_top_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_top_settings.setObjectName("GhostBtn")
+            self.btn_top_settings.clicked.connect(lambda: self._switch_page(4))
+            hl.addWidget(self.btn_top_settings)
             return bar
 
         def _build_inspector_rail(self) -> QFrame:
@@ -670,16 +736,16 @@ def create_main_app_window(
 
             sc_btns = QHBoxLayout()
             sc_btns.setSpacing(6)
-            btn_recap = QPushButton("↻ Re-capture")
-            btn_recap.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_recap.setObjectName("GhostBtn")
-            btn_recap.clicked.connect(self._capture_screen_preview)
-            btn_read = QPushButton("Read Screen")
-            btn_read.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_read.setObjectName("PrimaryBtn")
-            btn_read.clicked.connect(lambda: self._send_prompt("Read my screen"))
-            sc_btns.addWidget(btn_recap, 1)
-            sc_btns.addWidget(btn_read, 1)
+            self.btn_recap = QPushButton(" Re-capture")
+            self.btn_recap.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_recap.setObjectName("GhostBtn")
+            self.btn_recap.clicked.connect(self._capture_screen_preview)
+            self.btn_read_screen = QPushButton(" Read Screen")
+            self.btn_read_screen.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_read_screen.setObjectName("PrimaryBtn")
+            self.btn_read_screen.clicked.connect(lambda: self._send_prompt("Read my screen"))
+            sc_btns.addWidget(self.btn_recap, 1)
+            sc_btns.addWidget(self.btn_read_screen, 1)
             sc_lay.addLayout(sc_btns)
             rl.addWidget(scr_card)
 
@@ -706,26 +772,28 @@ def create_main_app_window(
             self._add_elevation(tools_card, blur=18, y_offset=4)
             tc_lay = QVBoxLayout(tools_card)
             tc_lay.setContentsMargins(12, 10, 12, 10)
-            tc_lay.setSpacing(8)
+            tc_lay.setSpacing(9)
             tc_hdr = QLabel("Connected Tools & Integrations")
             tc_hdr.setObjectName("CardTitle")
             tc_lay.addWidget(tc_hdr)
 
+            self._tool_icon_badges = []
             tool_items = [
-                ("👁", "Vision Sidecar", "Qwen3-VL · Ready"),
-                ("💬", "WhatsApp Driver", "Connected"),
-                ("🌐", "Browser / Chrome", "Active"),
-                ("⚡", "System Shell", "RAM Guard Active"),
+                ("eye", "Vision Sidecar", "Qwen3-VL · Ready"),
+                ("chat", "WhatsApp Driver", "Connected"),
+                ("globe", "Browser / Chrome", "Active"),
+                ("terminal", "System Shell", "RAM Guard Active"),
             ]
-            for icon, name, status in tool_items:
+            for icon_name, name, status in tool_items:
                 row = QHBoxLayout()
-                row.setSpacing(8)
-                ic = QLabel(icon)
-                ic.setFixedWidth(22)
+                row.setSpacing(10)
+                ic = QLabel()
+                ic.setFixedSize(28, 28)
                 ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self._tool_icon_badges.append((ic, icon_name))
                 txt_col = QVBoxLayout()
                 txt_col.setContentsMargins(0, 0, 0, 0)
-                txt_col.setSpacing(0)
+                txt_col.setSpacing(1)
                 n_lbl = QLabel(name)
                 n_lbl.setObjectName("CardSubTitle")
                 s_lbl = QLabel(status)
@@ -812,17 +880,17 @@ def create_main_app_window(
                 'Ask Phoenix anything or give a PC command (e.g., "read my screen" or "set volume to 50%")...'
             )
             self.chat_input.returnPressed.connect(self._on_send_clicked)
-            btn_send = QPushButton("Send")
-            btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_send.setObjectName("PrimaryBtn")
-            btn_send.clicked.connect(self._on_send_clicked)
-            btn_stop = QPushButton("STOP")
-            btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_stop.setObjectName("DangerBtn")
-            btn_stop.clicked.connect(lambda: self.bus.emit(EventType.STOP_REQUESTED, {}, source="main_app"))
+            self.btn_send = QPushButton(" Send")
+            self.btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_send.setObjectName("PrimaryBtn")
+            self.btn_send.clicked.connect(self._on_send_clicked)
+            self.btn_stop = QPushButton(" Stop")
+            self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_stop.setObjectName("DangerBtn")
+            self.btn_stop.clicked.connect(lambda: self.bus.emit(EventType.STOP_REQUESTED, {}, source="main_app"))
             inp_row.addWidget(self.chat_input, 1)
-            inp_row.addWidget(btn_send)
-            inp_row.addWidget(btn_stop)
+            inp_row.addWidget(self.btn_send)
+            inp_row.addWidget(self.btn_stop)
             lay.addWidget(composer)
             return page
 
@@ -993,6 +1061,13 @@ def create_main_app_window(
             self.theme_combo.currentTextChanged.connect(self._on_theme_changed)
             row1.addWidget(self.theme_combo)
 
+            row1.addWidget(QLabel("Backdrop:"))
+            self.backdrop_combo = QComboBox()
+            self.backdrop_combo.addItems(["acrylic", "mica", "tabbed", "none"])
+            self.backdrop_combo.setCurrentText(self._backdrop if self._backdrop in ("acrylic", "mica", "tabbed", "none") else "acrylic")
+            self.backdrop_combo.currentTextChanged.connect(self._on_backdrop_changed)
+            row1.addWidget(self.backdrop_combo)
+
             self.silent_draft_cb = QCheckBox("Silent Draft Mode (never pop WhatsApp until Approved)")
             cur_silent = (
                 self.db.get_setting(
@@ -1021,11 +1096,11 @@ def create_main_app_window(
                 accent_row.addWidget(sw)
                 self._accent_swatch_buttons[hex_code] = sw
 
-            btn_custom_accent = QPushButton("🎨 Custom...")
-            btn_custom_accent.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_custom_accent.setObjectName("GhostBtn")
-            btn_custom_accent.clicked.connect(self._pick_custom_accent)
-            accent_row.addWidget(btn_custom_accent)
+            self.btn_custom_accent = QPushButton(" Custom...")
+            self.btn_custom_accent.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_custom_accent.setObjectName("GhostBtn")
+            self.btn_custom_accent.clicked.connect(self._pick_custom_accent)
+            accent_row.addWidget(self.btn_custom_accent)
 
             self.accent_hex_lbl = QLabel(self._accent_color.upper())
             self.accent_hex_lbl.setObjectName("MutedLabel")
@@ -1076,9 +1151,10 @@ def create_main_app_window(
             c2_lay.addWidget(btn_save_prompt, alignment=Qt.AlignmentFlag.AlignLeft)
             lay.addWidget(c2)
 
-            # Mascot Emotion Preview Card (all 9 moods!)
+            # Mascot Emotion Preview Card (all 9 moods, zero emoji)
             c3 = QFrame()
             c3.setObjectName("Card")
+            self._add_elevation(c3, blur=18, y_offset=4)
             c3_lay = QVBoxLayout(c3)
             c3_lay.setContentsMargins(14, 12, 14, 12)
             c3_lay.setSpacing(10)
@@ -1089,18 +1165,20 @@ def create_main_app_window(
             mood_grid = QGridLayout()
             mood_grid.setSpacing(8)
             mood_specs = [
-                ("idle", "😊 Chill"),
-                ("thinking", "🤔 Think"),
-                ("working", "⚡ Zoom"),
-                ("alert", "🔔 Alert"),
-                ("sleepy", "😴 Sleepy"),
-                ("celebrate", "🎉 Yay"),
-                ("listening", "🎧 Vibe"),
-                ("waiting_user", "💬 Waiting"),
-                ("loading_app", "⏳ Loading"),
+                ("idle", "Chill", "#22c55e"),
+                ("thinking", "Thinking", "#3b82f6"),
+                ("working", "Working", "#f59e0b"),
+                ("alert", "Alert", "#ef4444"),
+                ("sleepy", "Sleepy", "#94a3b8"),
+                ("celebrate", "Celebrate", "#ec4899"),
+                ("listening", "Listening", "#06b6d4"),
+                ("waiting_user", "Waiting", "#a855f7"),
+                ("loading_app", "Loading App", "#f97316"),
             ]
-            for idx, (mood_key, emoji) in enumerate(mood_specs):
-                b = QPushButton(emoji)
+            for idx, (mood_key, label, dot_color) in enumerate(mood_specs):
+                b = QPushButton(f"  {label}")
+                b.setIcon(make_vector_icon("dot", dot_color, 11))
+                b.setIconSize(QSize(11, 11))
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setObjectName("ChipBtn")
                 b.clicked.connect(lambda _c, m=mood_key: self._trigger_mood(m))
@@ -1139,8 +1217,6 @@ def create_main_app_window(
             self._theme = "light" if str(theme).strip().lower() == "light" else "dark"
             p = self._pal()
 
-            if hasattr(self, "btn_theme_toggle"):
-                self.btn_theme_toggle.setText("🌙 Dark" if self._theme == "light" else "☀ Light")
             if hasattr(self, "accent_hex_lbl"):
                 self.accent_hex_lbl.setText(self._accent_color.upper())
 
@@ -1148,11 +1224,11 @@ def create_main_app_window(
                 QMainWindow, #RootWindow, #MainArea, #PageWidget, #CenterStack {{
                     background: {p['window_bg']};
                     color: {p['text_primary']};
-                    font-family: 'Segoe UI', sans-serif;
+                    font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif;
                 }}
                 QWidget {{
                     color: {p['text_primary']};
-                    font-family: 'Segoe UI', sans-serif;
+                    font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif;
                 }}
                 QLabel {{
                     background: transparent;
@@ -1410,11 +1486,21 @@ def create_main_app_window(
             """)
 
             self._refresh_shadows()
+            self._refresh_icons()
             self._update_status_pill(self._status_state, self._status_text)
             self._update_nav_styles()
             self._update_mode_buttons()
             self._update_accent_swatches()
             self._set_quick_replies(self._last_qr_options, dynamic=self._last_qr_dynamic)
+            self._apply_native_backdrop()
+
+        def _on_backdrop_changed(self, backdrop: str) -> None:
+            norm = str(backdrop or "acrylic").strip().lower()
+            if norm not in ("acrylic", "mica", "tabbed", "none"):
+                norm = "acrylic"
+            self._backdrop = norm
+            self.db.set_setting("window_backdrop", norm)
+            self._apply_native_backdrop()
 
         def _update_accent_swatches(self) -> None:
             p = self._pal()
@@ -1467,8 +1553,12 @@ def create_main_app_window(
 
         def _update_nav_styles(self) -> None:
             p = self._pal()
+            icon_sz = QSize(16, 16)
             for idx, btn in enumerate(self._nav_buttons):
+                icon_name = self._nav_icon_names[idx] if idx < len(self._nav_icon_names) else "dot"
                 if idx == self._active_page_idx:
+                    btn.setIcon(make_vector_icon(icon_name, p["accent"], 16))
+                    btn.setIconSize(icon_sz)
                     btn.setStyleSheet(
                         f"background: {p['nav_active_bg']}; color: {p['text_primary']}; "
                         f"border: 1px solid {p['border']}; border-left: 3.5px solid {p['accent']}; "
@@ -1477,6 +1567,8 @@ def create_main_app_window(
                         f"font-size: 13px; font-weight: 700;"
                     )
                 else:
+                    btn.setIcon(make_vector_icon(icon_name, p["text_secondary"], 16))
+                    btn.setIconSize(icon_sz)
                     btn.setStyleSheet("")
 
         def _update_mode_buttons(self) -> None:
@@ -1704,7 +1796,7 @@ def create_main_app_window(
             cl.setContentsMargins(14, 10, 14, 10)
             cl.setSpacing(5)
 
-            meta = QLabel(f"{'🧑 Yatharth' if is_user else '🔥 Phoenix'}  ·  {format_timestamp(ts)}")
+            meta = QLabel(f"{'Yatharth' if is_user else 'Phoenix'}  ·  {format_timestamp(ts)}")
             body = QLabel()
             if is_user:
                 body.setTextFormat(Qt.TextFormat.PlainText)
@@ -1764,12 +1856,19 @@ def create_main_app_window(
             )
             hl = QHBoxLayout(card)
             hl.setContentsMargins(12, 9, 12, 9)
-            lbl = QLabel(f"⚠ {message}")
+            hl.setSpacing(8)
+            ic_lbl = QLabel()
+            ic_lbl.setPixmap(make_icon_pixmap("alert", p["error_text"], 16))
+            ic_lbl.setFixedSize(18, 18)
+            hl.addWidget(ic_lbl)
+            lbl = QLabel(message)
             lbl.setWordWrap(True)
             lbl.setStyleSheet(f"color: {p['error_text']}; font-size: 12px; font-weight: 600; background: transparent;")
             hl.addWidget(lbl, 1)
             if retry_prompt:
-                btn = QPushButton("↻ Retry")
+                btn = QPushButton(" Retry")
+                btn.setIcon(make_vector_icon("refresh", "#ffffff", 13))
+                btn.setIconSize(QSize(13, 13))
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.setObjectName("DangerBtn")
                 btn.clicked.connect(lambda _c, pr=retry_prompt: self._send_prompt(pr))
@@ -2149,19 +2248,19 @@ def create_main_app_window(
                 st = str(ev.payload.get("state", "idle")).lower()
                 label = str(ev.payload.get("label", "") or "").strip()
                 if st == "waiting_user":
-                    self.loading_lbl.setText(f"💬 {label or 'Waiting for your reply...'}")
+                    self.loading_lbl.setText(f"● {label or 'Waiting for your reply...'}")
                     self.loading_lbl.setVisible(True)
                     self._update_status_pill(st, label or "Waiting for your reply...")
                     self.rig.set_mood("waiting_user")
                     self.mini_rig.set_mood("waiting_user")
                 elif st == "loading_app":
-                    self.loading_lbl.setText(f"⏳ {label or 'Waiting for app to load...'}")
+                    self.loading_lbl.setText(f"● {label or 'Waiting for app to load...'}")
                     self.loading_lbl.setVisible(True)
                     self._update_status_pill(st, label or "Loading app...")
                     self.rig.set_mood("loading_app")
                     self.mini_rig.set_mood("loading_app")
                 elif st in ("thinking", "working", "running", "executing"):
-                    self.loading_lbl.setText(f"⏳ {label or 'Thinking...'}")
+                    self.loading_lbl.setText(f"● {label or 'Thinking...'}")
                     self.loading_lbl.setVisible(True)
                     self._update_status_pill(st, label or "Working...")
                     mood = "thinking" if st == "thinking" else "working"
