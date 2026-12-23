@@ -586,14 +586,68 @@ class AgentDesktopDriver:
             st = [str(x).lower() for x in (r.get("states") or [])]
             return not any(k in st for k in ("offscreen", "invisible", "hidden"))
 
-        # 1. Exact or substring name match (prefer visible elements over offscreen ones)
+        def _word_tokens(s: str) -> list[str]:
+            buf: list[str] = []
+            cur: list[str] = []
+            for ch in (s or "").lower():
+                if ch.isalnum():
+                    cur.append(ch)
+                elif cur:
+                    buf.append("".join(cur))
+                    cur = []
+            if cur:
+                buf.append("".join(cur))
+            return buf
+
+        # 1. Exact name match (prefer visible elements over offscreen ones)
         exact_hits = [r for r in pool if r.get("name", "").strip().lower() in t_forms]
         if exact_hits:
             vis_exact = [r for r in exact_hits if _is_visible_ref(r)]
             return vis_exact[0] if vis_exact else exact_hits[0]
-        sub_hits = [
+
+        # 1b. Universal toggle/switch matching (e.g. "on", "off", "on off button", "toggle switch")
+        t_words = _word_tokens(t_low)
+        _TOGGLE_WORDS = {"on", "off", "toggle", "switch"}
+        if t_words and any(w in _TOGGLE_WORDS for w in t_words) and all(
+            w in (_TOGGLE_WORDS | {"the", "button", "press", "click", "turn", "it"}) for w in t_words
+        ):
+            toggle_roles = ("switch", "toggle", "checkbox")
+            toggle_hits = [
+                r for r in pool
+                if any(tr in r.get("role", "").strip().lower() for tr in toggle_roles)
+                or r.get("value", "").strip().lower() in ("on", "off")
+            ]
+            vis_toggles = [r for r in toggle_hits if _is_visible_ref(r)]
+            toggles = vis_toggles or toggle_hits
+            if toggles:
+                # If user specifically asked for "on" or "off", prefer a switch currently in that state/value
+                for want_state in ("on", "off"):
+                    if want_state in t_words and not ("on" in t_words and "off" in t_words):
+                        state_hits = [
+                            r for r in toggles
+                            if want_state == r.get("value", "").strip().lower()
+                            or want_state in _word_tokens(r.get("name", ""))
+                            or (want_state == "on" and "checked" in [str(x).lower() for x in (r.get("states") or [])])
+                        ]
+                        if state_hits:
+                            return state_hits[0]
+                return toggles[0]
+
+        # 1c. Whole-word match first; only allow raw substring match for >= 4-char targets
+        # (prevents short words like "on" from matching inside "Personalization")
+        word_hits = [
             r for r in pool
-            if any(tf in r.get("name", "").strip().lower() for tf in t_forms if len(tf) >= 2)
+            if any(tf in _word_tokens(r.get("name", "")) for tf in t_forms if len(tf) >= 2)
+        ]
+        vis_word = [r for r in word_hits if _is_visible_ref(r)]
+        if vis_word:
+            word_hits = vis_word
+        if len(word_hits) == 1:
+            return word_hits[0]
+
+        sub_hits = word_hits or [
+            r for r in pool
+            if any(tf in r.get("name", "").strip().lower() for tf in t_forms if len(tf) >= 4)
         ]
         vis_sub = [r for r in sub_hits if _is_visible_ref(r)]
         if vis_sub:
@@ -608,13 +662,13 @@ class AgentDesktopDriver:
             if idx is not None and score >= 0.45 and 0 <= idx < len(cand_pool):
                 return cand_pool[idx]
 
-        # 3. Token overlap fallback
-        t_tokens = set(re.findall(r"\w+", t_low))
+        # 3. Token overlap fallback (zero regex)
+        t_tokens = set(t_words)
         best: Optional[dict[str, Any]] = None
         best_score = 0.0
         for r in pool:
             label = f"{r.get('name', '')} {r.get('description', '')} {r.get('role', '')}".lower()
-            r_tokens = set(re.findall(r"\w+", label))
+            r_tokens = set(_word_tokens(label))
             if not t_tokens or not r_tokens:
                 continue
             overlap = len(t_tokens & r_tokens) / max(1, len(t_tokens))

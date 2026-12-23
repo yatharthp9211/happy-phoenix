@@ -542,6 +542,18 @@ class PhoenixOrchestrator:
                 self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
                 return reply
 
+            if intent.kind == "press_hotkey" and intent.query:
+                keys = intent.query
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "working", "label": f"Pressing {keys}...", "color": "orange"})
+                if self.dry_run:
+                    reply = f"[DRY_RUN] Pressed hotkey: {keys}"
+                else:
+                    reply = self.executor._do_hotkey(keys)
+                self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
+                self.bus.emit(EventType.ASSISTANT_REPLY, {"text": reply, "route": "SCREEN_ACTION", "session_id": session_id, "conf": intent.confidence})
+                self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
+                return reply
+
             if intent.kind == "screen_click" and intent.query:
                 target = intent.query
                 self.bus.emit(EventType.STATUS_CHANGE, {"state": "working", "label": f"Clicking '{target[:24]}'...", "color": "orange"})

@@ -57,6 +57,7 @@ def main() -> int:
         ("route:math_chat", "The eccentricity of an ellipse is sqrt(3)/2. Find the distance between foci.", "CHAT_ONLY"),
         ("route:fast_click", "open the 2nd link on my screen", "FAST_ACTION"),
         ("route:fast_scroll", "scroll down 6 clicks", "FAST_ACTION"),
+        ("route:turn_it_off", "so turn it off", "FAST_ACTION"),
         ("route:compound", "search for best local LLM agent harnesses in a new tab, then open notepad and type Phoenix test passed", "MULTI_STEP_TASK"),
     ]
     for label, prompt, expected in route_cases:
@@ -71,6 +72,7 @@ def main() -> int:
     intent_cases = [
         ("intent:click_named", "click on sdd-riper on my screen", lambda it: it and it.kind == "screen_click" and it.query.lower() == "sdd-riper"),
         ("intent:press_named", "press sdd-riper on my screen", lambda it: it and it.kind == "screen_click" and it.query.lower() == "sdd-riper"),
+        ("intent:press_hotkey", "press win + ctrl + s", lambda it: it and it.kind == "press_hotkey" and it.query == "win+ctrl+s"),
         ("intent:ordinal_link", "open the 2nd link on my screen", lambda it: it and it.kind == "screen_click"),
         ("intent:screen_read", "tell me the answer of the question on my screen", lambda it: it and it.kind == "screen_read"),
         ("intent:whatsapp_unread", "check my unread whatsapp messages", lambda it: it and it.kind == "check_unread_whatsapp"),
@@ -109,6 +111,17 @@ def main() -> int:
             raise AssertionError(f"picked {pick}")
         return f"picked {pick['ref_id']} ({pick['name']})"
     results.append(_run_check("driver:ordinal_picker", _check_ordinal_picker))
+
+    def _check_toggle_picker() -> str:
+        toggle_refs = [
+            {"ref_id": "@s:e15", "role": "listitem", "name": "Personalization", "value": "", "states": []},
+            {"ref_id": "@s:e42", "role": "switch", "name": "Voice access", "value": "On", "states": ["checked"]},
+        ]
+        pick = drv._pick_best_ref("on", toggle_refs)
+        if not pick or pick["ref_id"] != "@s:e42":
+            raise AssertionError(f"picked {pick}")
+        return f"picked {pick['ref_id']} ({pick['name']})"
+    results.append(_run_check("driver:toggle_no_false_sub", _check_toggle_picker))
 
     # 5. BatchExecutor wait-step & single-tab search cleanup (dry-run)
     def _check_batch_helpers() -> str:

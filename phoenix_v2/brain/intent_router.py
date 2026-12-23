@@ -77,6 +77,13 @@ _FAST_KEYWORDS = (
     "press ",
     "type ",
     "write ",
+    "ctrl",
+    "alt+",
+    "alt +",
+    "win+",
+    "win +",
+    "shortcut",
+    "hotkey",
 )
 
 
@@ -193,12 +200,37 @@ class TurnIntentRouter:
                 self._init_failed = True
                 return None
 
+    @staticmethod
+    def _extract_hotkey_combo(raw_str: str) -> str:
+        """Zero-regex keyboard shortcut normalizer (e.g. 'press win + ctrl + s' -> 'win+ctrl+s')."""
+        s = " ".join((raw_str or "").lower().split()).strip()
+        has_press_pfx = False
+        for pfx in ("press ", "hit ", "hotkey ", "shortcut ", "keyboard shortcut "):
+            if s.startswith(pfx):
+                s = s[len(pfx):].strip()
+                has_press_pfx = True
+                break
+        if "+" in s:
+            parts = [p.strip() for p in s.split("+") if p.strip()]
+            _MODS = {"win", "windows", "ctrl", "control", "alt", "shift", "cmd", "super"}
+            if len(parts) >= 2 and any(p in _MODS for p in parts) and all(len(p) <= 10 for p in parts):
+                norm = ["win" if p in ("windows", "super", "cmd") else ("ctrl" if p == "control" else p) for p in parts]
+                return "+".join(norm)
+        _SINGLE_KEYS = {"enter", "return", "esc", "escape", "tab", "backspace", "delete", "pageup", "pagedown", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"}
+        if has_press_pfx and s in _SINGLE_KEYS:
+            return "esc" if s == "escape" else ("enter" if s == "return" else s)
+        return ""
+
     def classify(self, text: str, youtube_active: bool = False) -> Optional[TurnIntent]:
         """Classify messaging/notification/YouTube/system turn intents without regex."""
         raw = " ".join((text or "").split()).strip()
         if not raw:
             return None
         low = raw.lower()
+        # Zero-latency keyboard shortcut check (keeps Needle 3 tool list lean)
+        hk = self._extract_hotkey_combo(raw)
+        if hk:
+            return TurnIntent(kind="press_hotkey", query=hk, confidence=0.98)
         # Compound multi-step commands (e.g. "play X on youtube, then open notepad and type Y")
         # must go to the multi-step planner instead of stopping after a single fast-path action.
         _COMPOUND_MARKERS = (
@@ -245,6 +277,9 @@ class TurnIntentRouter:
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
                     elif s_name in ("click_on_screen", "type_on_screen"):
+                        calls = [s_call]
+                        conf = max(conf, self.min_confidence)
+                    elif s_name in ("check_notifications", "read_screen_and_answer") and "notif" in low:
                         calls = [s_call]
                         conf = max(conf, self.min_confidence)
                     elif s_name == "read_screen_and_answer" and ("screen" in low or "screeen" in low):
@@ -462,7 +497,7 @@ class TurnIntentRouter:
                 # Preserve full user phrase ONLY if Needle shortened an ordinal request to a bare ordinal like '2nd'
                 target = raw
             if (target or (ordinal > 0 and el_type)) and any(
-                k in low for k in ("click", "tap", "press", "open", "screen", "screeen", "button", "link", "tab", "result")
+                k in low for k in ("click", "tap", "press", "open", "screen", "screeen", "button", "link", "tab", "result", "toggle", "switch")
             ):
                 return TurnIntent(kind="screen_click", query=target or raw, action=el_type, value=ordinal, confidence=conf)
             return None

@@ -44,6 +44,9 @@ def build_chat_system_prompt(
         "- Open WhatsApp chats, read recent messages, type a drafted reply, and ask for Approve / Deny / Always Approve in the Dynamic Island.\n"
         "- Remember multi-turn chat history (with automatic compaction) and save persistent memories in the Memory tab.\n"
         "In conversation mode, answer directly in plain words and remember earlier turns in the conversation.\n"
+        "CRITICAL HONESTY RULE: In conversation mode you have NOT executed any click, keypress, or OS action. "
+        "NEVER pretend, roleplay, or claim you clicked a button, opened an app, or turned a setting on/off (never write '(Clicking ...)' or 'Done, turned it off'). "
+        "If the user asked for a PC action and landed in chat mode, state honestly that you did not execute it yet.\n"
         "Never emit action lists unless asked to operate the PC.\n"
         f"Persistent memories about {cfg.user_name}:\n{mem_lines}{summary_block}"
     )
