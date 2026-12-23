@@ -563,7 +563,7 @@ class PhoenixOrchestrator:
         route, conf = self.julia.route_turn(text, active_app=self.uia.get_foreground_title())
 
         # Zero-regex Cactus Needle 3 intent router (notifications, unread WhatsApp, named WhatsApp contact, YouTube)
-        yt_visible = self.youtube.is_youtube_visible()
+        yt_visible = False if self._is_spotify_active_behind_phoenix(text) else self.youtube.is_youtube_visible()
         try:
             intent = self.intent_router.classify(text, youtube_active=yt_visible)
         except TypeError:
@@ -703,16 +703,20 @@ class PhoenixOrchestrator:
                         target, ordinal=ordinal, element_type=el_type
                     )
                     is_ord_click = (ord_idx > 0) or bool(ord_noun)
-                    hit = (
-                        self.agent_desktop.find_and_click(
-                            target,
-                            ordinal=ord_idx,
-                            element_type=ord_noun,
-                            julia=self.julia,
+                    hit = None
+                    if not is_ord_click and self._is_spotify_active_behind_phoenix(text):
+                        hit = self._play_spotify_track_on_screen(target)
+                    if not hit:
+                        hit = (
+                            self.agent_desktop.find_and_click(
+                                target,
+                                ordinal=ord_idx,
+                                element_type=ord_noun,
+                                julia=self.julia,
+                            )
+                            if self.agent_desktop.available
+                            else None
                         )
-                        if self.agent_desktop.available
-                        else None
-                    )
                     if not hit and not is_ord_click:
                         hit = self.mirage.click_text(target) or self.uia.find_and_click_element(target)
                     if not hit and not is_ord_click and self.cfg.vision_model_path:
@@ -1274,10 +1278,52 @@ class PhoenixOrchestrator:
         self.bus.emit(EventType.ASSISTANT_STREAM_END, {"text": full_text, "session_id": session_id}, source="brain")
         return full_text
 
+    @staticmethod
+    def _is_spotify_active_behind_phoenix(user_text: str = "") -> bool:
+        """Return True when user mentions Spotify or Spotify is the topmost user window behind Phoenix."""
+        if "spotify" in (user_text or "").lower():
+            return True
+        try:
+            from phoenix_v2.daemon.windows_sense import get_top_user_window_info
+            fg = get_top_user_window_info(skip_self=True)
+            return (
+                "spotify" in str(fg.get("process_name", "")).lower()
+                or "spotify" in str(fg.get("title", "")).lower()
+            )
+        except Exception:
+            return False
+
+    @staticmethod
+    def _clean_spotify_target(target: str) -> str:
+        """Zero-regex cleanup of phrases like 'sapphire on spotify on my screen' -> 'sapphire'."""
+        s = " ".join((target or "").strip().strip(".,!?;:'\"").split())
+        changed = True
+        while changed and s:
+            changed = False
+            low = s.lower()
+            for pfx in ("click on ", "click ", "play ", "the song ", "song ", "track "):
+                if low.startswith(pfx):
+                    s = s[len(pfx):].strip()
+                    changed = True
+                    break
+            low = s.lower()
+            for sfx in (" on my screen", " on screen", " on spotify", " in spotify", " from spotify", " spotify"):
+                if low.endswith(sfx) and len(s) > len(sfx):
+                    s = s[:-len(sfx)].strip()
+                    changed = True
+                    break
+        return s.strip(".,!?;:'\"")
+
     def _play_spotify_track_on_screen(self, target: str, from_search: bool = False) -> Optional[str]:
         """Play a Spotify track: Top Result Play button on Search Results, or hover->left Play icon in playlists."""
-        clean = (target or "").strip()
+        clean = self._clean_spotify_target(target)
         if not clean:
+            return None
+        _UI_CONTROLS = {
+            "play", "play button", "pause", "pause button", "next", "previous", "prev",
+            "search", "home", "follow", "lyrics", "queue", "mute", "volume", "spotify",
+        }
+        if not from_search and clean.lower() in _UI_CONTROLS:
             return None
         try:
             import pyautogui  # type: ignore
@@ -1293,18 +1339,16 @@ class PhoenixOrchestrator:
                     return hit
             if pyautogui is not None:
                 try:
-                    import ctypes
-                    import ctypes.wintypes as wt
+                    from phoenix_v2.daemon.windows_sense import find_window_rect_by_process
 
-                    user32 = ctypes.windll.user32
-                    hwnd = user32.GetForegroundWindow()
-                    rect = wt.RECT()
-                    if hwnd and user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                        win_w = rect.right - rect.left
-                        win_h = rect.bottom - rect.top
+                    hit_rect = find_window_rect_by_process("spotify")
+                    if hit_rect is not None:
+                        _hwnd, (left, top, right, bottom) = hit_rect
+                        win_w = right - left
+                        win_h = bottom - top
                         if win_w > 600 and win_h > 400:
-                            px = rect.left + int(round(win_w * 0.675))
-                            py = rect.top + int(round(win_h * 0.185))
+                            px = left + int(round(win_w * 0.675))
+                            py = top + int(round(win_h * 0.185))
                             pyautogui.click(px, py)
                             return f"Clicked Spotify Top Result Play button at ({px}, {py})"
                 except Exception:
@@ -1346,16 +1390,7 @@ class PhoenixOrchestrator:
                 target = str(args.get("target") or "").strip()
                 if not target:
                     return "Error: missing target element to click."
-                try:
-                    from phoenix_v2.daemon.windows_sense import get_foreground_window_info
-                    fg = get_foreground_window_info()
-                    in_spotify = (
-                        "spotify" in str(fg.get("process_name", "")).lower()
-                        or "spotify" in str(fg.get("title", "")).lower()
-                    )
-                except Exception:
-                    in_spotify = False
-                if in_spotify:
+                if self._is_spotify_active_behind_phoenix(user_text or target):
                     sp_hit = self._play_spotify_track_on_screen(target)
                     if sp_hit:
                         return sp_hit

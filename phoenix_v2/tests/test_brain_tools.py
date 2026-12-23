@@ -160,5 +160,42 @@ class TestBrainNativeToolLoop(unittest.TestCase):
         self.assertIn("loading_app", statuses)
 
 
+    def test_clean_spotify_target_strips_noise_phrases(self) -> None:
+        from phoenix_v2.main import PhoenixOrchestrator
+
+        self.assertEqual(
+            PhoenixOrchestrator._clean_spotify_target("click on sapphire on spotify on my screen"),
+            "sapphire",
+        )
+        self.assertEqual(
+            PhoenixOrchestrator._clean_spotify_target("play Sapphire on my screen."),
+            "Sapphire",
+        )
+        self.assertEqual(
+            PhoenixOrchestrator._clean_spotify_target("DtMF on spotify"),
+            "DtMF",
+        )
+
+    def test_spotify_on_screen_never_hijacked_by_background_youtube(self) -> None:
+        from unittest.mock import patch
+        from phoenix_v2.brain.intent_router import TurnIntentRouter
+
+        router = TurnIntentRouter(min_confidence=0.6)
+        fake_agent = MagicMock()
+        fake_agent.complete.return_value = {
+            "function_calls": [{"name": "youtube_control", "arguments": {"action": "play", "query": "Sapphire"}}],
+            "confidence": 0.92,
+        }
+        router._agent = fake_agent
+        with patch(
+            "phoenix_v2.daemon.windows_sense.get_top_user_window_info",
+            return_value={"process_name": "spotify.exe", "title": "Spotify", "is_self": False},
+        ):
+            intent = router.classify("play Sapphire on my screen.", youtube_active=True)
+        self.assertIsNotNone(intent)
+        self.assertEqual(intent.kind, "screen_click")
+        self.assertEqual(intent.query, "Sapphire")
+
+
 if __name__ == "__main__":
     unittest.main()

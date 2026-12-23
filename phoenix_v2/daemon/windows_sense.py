@@ -971,6 +971,127 @@ def get_foreground_window_info() -> dict[str, Any]:
         return empty
 
 
+def _window_info_for_hwnd(hwnd: int) -> dict[str, Any]:
+    """Extract pid, title, process_name, rect, and is_self for a given HWND."""
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    pid_c = wt.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_c))
+    pid = int(pid_c.value)
+    is_self = pid == os.getpid()
+
+    length = int(user32.GetWindowTextLengthW(hwnd) or 0)
+    title = ""
+    if length > 0:
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+
+    proc_name = ""
+    if pid > 4:
+        h = kernel32.OpenProcess(0x1000, False, pid)
+        if h:
+            try:
+                nbuf = ctypes.create_unicode_buffer(512)
+                sz = ctypes.c_ulong(512)
+                if kernel32.QueryFullProcessImageNameW(h, 0, nbuf, ctypes.byref(sz)):
+                    proc_name = nbuf.value.rsplit("\\", 1)[-1].lower()
+            finally:
+                kernel32.CloseHandle(h)
+
+    rect = wt.RECT()
+    rect_tuple = (0, 0, 0, 0)
+    if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        rect_tuple = (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+
+    return {
+        "hwnd": int(hwnd),
+        "pid": pid,
+        "title": title,
+        "process_name": proc_name,
+        "rect": rect_tuple,
+        "is_self": is_self,
+    }
+
+
+def get_top_user_window_info(skip_self: bool = True) -> dict[str, Any]:
+    """Return the topmost visible non-minimized user app window in Z-order (skipping Phoenix itself)."""
+    empty = {"hwnd": 0, "pid": 0, "title": "", "process_name": "", "rect": (0, 0, 0, 0), "is_self": False}
+    if not IS_WINDOWS:
+        return empty
+    try:
+        user32 = ctypes.windll.user32
+        _IGNORE_TITLES = {
+            "program manager",
+            "windows input experience",
+            "msctfime ui",
+            "default ime",
+            "task switching",
+            "nvidia geforce overlay",
+            "microsoft text input application",
+        }
+        _IGNORE_PROCS = {
+            "applicationframehost.exe",
+            "shellexperiencehost.exe",
+            "searchhost.exe",
+            "startmenuexperiencehost.exe",
+            "textinputhost.exe",
+            "lockapp.exe",
+            "rtss.exe",
+        }
+        found: list[dict[str, Any]] = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        def _cb(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+            info = _window_info_for_hwnd(hwnd)
+            if skip_self and info["is_self"]:
+                return True
+            title_low = info["title"].lower()
+            if not title_low or title_low in _IGNORE_TITLES:
+                return True
+            if info["process_name"] in _IGNORE_PROCS:
+                return True
+            l, t, r, b = info["rect"]
+            if (r - l) < 220 or (b - t) < 140:
+                return True
+            found.append(info)
+            return False  # stop at topmost real app window
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        return found[0] if found else get_foreground_window_info()
+    except Exception:
+        return get_foreground_window_info()
+
+
+def find_window_rect_by_process(process_substr: str) -> Optional[tuple[int, tuple[int, int, int, int]]]:
+    """Find the topmost visible window matching process_substr and return (hwnd, (l, t, r, b))."""
+    if not IS_WINDOWS or not process_substr:
+        return None
+    needle = process_substr.strip().lower()
+    try:
+        user32 = ctypes.windll.user32
+        found: list[tuple[int, tuple[int, int, int, int]]] = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        def _cb(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+            info = _window_info_for_hwnd(hwnd)
+            if needle in info["process_name"] or needle in info["title"].lower():
+                l, t, r, b = info["rect"]
+                if (r - l) >= 300 and (b - t) >= 200:
+                    found.append((info["hwnd"], info["rect"]))
+                    return False
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        return found[0] if found else None
+    except Exception:
+        return None
+
+
 def play_gentle_chime(kind: str = "break") -> bool:
     """Play a soft, non-blocking Windows chime for break/water/focus reminders."""
     if not IS_WINDOWS:

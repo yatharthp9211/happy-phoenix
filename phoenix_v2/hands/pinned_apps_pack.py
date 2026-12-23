@@ -162,18 +162,16 @@ class PinnedAppsWorkflowPack:
                 # On Spotify Search Results, the Top Result hero card has a large Play button
                 # on the right side of the card (~67.5% x, ~18.5% y of the Spotify window).
                 try:
-                    import ctypes
-                    import ctypes.wintypes as wt
+                    from phoenix_v2.daemon.windows_sense import find_window_rect_by_process
 
-                    user32 = ctypes.windll.user32
-                    hwnd = user32.GetForegroundWindow()
-                    rect = wt.RECT()
-                    if hwnd and user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                        win_w = rect.right - rect.left
-                        win_h = rect.bottom - rect.top
+                    hit_rect = find_window_rect_by_process("spotify")
+                    if hit_rect is not None:
+                        _hwnd, (left, top, right, bottom) = hit_rect
+                        win_w = right - left
+                        win_h = bottom - top
                         if win_w > 600 and win_h > 400:
-                            px = rect.left + int(round(win_w * 0.675))
-                            py = rect.top + int(round(win_h * 0.185))
+                            px = left + int(round(win_w * 0.675))
+                            py = top + int(round(win_h * 0.185))
                             pyautogui.click(px, py)
                 except Exception:
                     pass
