@@ -333,21 +333,53 @@ class BatchExecutor:
             if conf < self.cfg.needle_min_confidence:
                 return (None, f"Needle3 low confidence ({conf:.2f}) for step: {step}")
             outputs: list[str] = []
+            all_ok = True
             for call in calls:
                 name = str(call.get("name") or "")
                 args = call.get("arguments") or {}
                 fn = self._tool_handlers.get(name)
                 if fn is None or not isinstance(args, dict):
                     continue
-                outputs.append(str(fn(**args)))
+                res_str = str(fn(**args))
+                outputs.append(res_str)
+                if self._output_indicates_failure(res_str):
+                    all_ok = False
+                    break
             if outputs:
-                return ((True, f"Needle3 (conf={conf:.2f}): " + " | ".join(outputs)), None)
+                return ((all_ok, f"Needle3 (conf={conf:.2f}): " + " | ".join(outputs)), None)
             if hasattr(agent, "run"):
                 out = agent.run(step)
-                return ((True, f"Needle3 (conf={conf:.2f}): {out}"), None)
+                ok_flag = not self._output_indicates_failure(str(out))
+                return ((ok_flag, f"Needle3 (conf={conf:.2f}): {out}"), None)
         except Exception:
             return (None, None)
         return (None, None)
+
+    @staticmethod
+    def _output_indicates_failure(output: str) -> bool:
+        """Detect failed/aborted low-level UI step outputs so batches fail fast instead of typing blindly."""
+        low = (output or "").strip().lower()
+        if not low:
+            return True
+        if low.startswith(("aborted:", "error:", "failed:", "could not find", "pyautogui unavailable")):
+            return True
+        if "not found in uia tree" in low or "could not find '" in low:
+            return True
+        return False
+
+    def _wait_and_focus_last_opened_app(self, max_wait: float = 3.0) -> bool:
+        """Poll briefly after launching an app so PWA/Store apps (e.g. Snapchat) take foreground focus."""
+        if self.dry_run:
+            return True
+        want = (getattr(self, "_last_opened_app", "") or "").strip().lower()
+        deadline = time.time() + max_wait
+        while time.time() < deadline:
+            self._focus_last_opened_app_if_needed()
+            fg = (self.uia.get_foreground_title() or "").strip().lower()
+            if fg and want and want in fg and "phoenix" not in fg:
+                return True
+            time.sleep(0.25)
+        return False
 
     def _dispatch_single_step(self, step: str) -> tuple[bool, str]:
         s = step.strip()
@@ -360,8 +392,7 @@ class BatchExecutor:
                     self._last_opened_app = re.sub(r"\s+app$", "", m_open.group(1).strip(), flags=re.I)
                     self._last_opened_ts = time.time()
                 if not self.dry_run:
-                    time.sleep(1.0)
-                    self._focus_last_opened_app_if_needed()
+                    self._wait_and_focus_last_opened_app(max_wait=3.0)
             return (sp_res.ok, sp_res.output)
         if self.dry_run:
             return (True, f"[DRY_RUN] Executed: {s}")
@@ -618,6 +649,16 @@ class BatchExecutor:
             pass
         return (0, None)
 
+    def _is_unsafe_input_foreground(self) -> tuple[bool, str]:
+        """Block typing / Enter when the Windows Desktop (Program Manager) or Phoenix owns focus."""
+        fg = (self.uia.get_foreground_title() or "").strip()
+        low = fg.lower()
+        if not low or low in ("program manager", "desktop", "workerw", "taskbar", "start"):
+            return (True, fg or "Windows Desktop")
+        if "phoenix" in low:
+            return (True, fg)
+        return (False, fg)
+
     def _do_launch_app(self, app_name: str) -> str:
         self._last_opened_app = re.sub(r"\s+app$", "", app_name.strip(), flags=re.I)
         self._last_opened_ts = time.time()
@@ -629,8 +670,7 @@ class BatchExecutor:
         time.sleep(0.35)
         pyautogui.press("enter")
         if not self.dry_run:
-            time.sleep(1.0)
-            self._focus_last_opened_app_if_needed()
+            self._wait_and_focus_last_opened_app(max_wait=3.0)
         return f"Launched '{self._last_opened_app}' via Start Menu"
 
     def _do_type(self, text: str, press_enter: bool) -> str:
@@ -638,6 +678,12 @@ class BatchExecutor:
             return f"PyAutoGUI unavailable; cannot type '{text}'"
         self._focus_last_opened_app_if_needed()
         self._focus_top_non_phoenix_window_if_self_focused()
+        unsafe, fg_name = self._is_unsafe_input_foreground()
+        if unsafe:
+            return (
+                f"ABORTED: Refusing to type '{text[:40]}' because '{fg_name}' has focus "
+                "(target app is not in the foreground — preventing accidental desktop launches)."
+            )
         pyautogui.write(text, interval=0.02)
         if press_enter:
             time.sleep(0.08)
@@ -658,6 +704,10 @@ class BatchExecutor:
         self._focus_top_non_phoenix_window_if_self_focused()
         norm = cleaned.lower().replace(" and ", "+").replace(" ", "+")
         parts = [p.strip() for p in norm.split("+") if p.strip()]
+        if parts in (["enter"], ["return"]):
+            unsafe, fg_name = self._is_unsafe_input_foreground()
+            if unsafe:
+                return f"ABORTED: Refusing to press Enter while '{fg_name}' has focus."
         if len(parts) > 1:
             pyautogui.hotkey(*parts)
         elif parts:
