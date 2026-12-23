@@ -251,6 +251,8 @@ class DualServerManager:
             ngl=0,
             threads=cfg.vision_threads,
         )
+        self._vision_idle_lock = threading.Lock()
+        self._vision_idle_timer: Optional[threading.Timer] = None
         atexit.register(self.shutdown)
 
     def has_gpu(self) -> tuple[bool, str]:
@@ -277,13 +279,52 @@ class DualServerManager:
         self.brain.stop()
         return self.start_brain()
 
+    def _touch_vision_idle_timer(self) -> None:
+        """Reset the idle auto-unload timer so the CPU vision sidecar frees RAM after inactivity."""
+        timeout_s = int(getattr(self.cfg, "vision_idle_timeout_sec", 90) or 0)
+        if timeout_s <= 0:
+            return
+        with self._vision_idle_lock:
+            if self._vision_idle_timer is not None:
+                try:
+                    self._vision_idle_timer.cancel()
+                except Exception:
+                    pass
+            t = threading.Timer(timeout_s, self._auto_unload_vision)
+            t.daemon = True
+            t.start()
+            self._vision_idle_timer = t
+
+    def _auto_unload_vision(self) -> None:
+        with self._vision_idle_lock:
+            self._vision_idle_timer = None
+        try:
+            if self.vision.proc is not None and self.vision.proc.poll() is None:
+                self.vision.stop()
+        except Exception:
+            pass
+
     def ensure_vision(self) -> bool:
         self._assert_gpu_if_required()
         if self.vision.is_healthy(timeout=1.0):
+            self._touch_vision_idle_timer()
             return True
         if not self.cfg.vision_model_path:
             return False
-        return self.vision.start(wait_seconds=60.0)
+        # Smart pre-vision RAM trim: if free RAM is tight, trim idle background apps before loading VLM
+        try:
+            from phoenix_v2.daemon.windows_sense import get_system_ram_gb, trim_background_ram
+
+            _, avail_gb, tot_gb = get_system_ram_gb()
+            min_free = float(getattr(self.cfg, "vision_min_free_ram_gb", 4.5) or 0.0)
+            if tot_gb > 0 and avail_gb < min_free:
+                trim_background_ram(skip_foreground=True)
+        except Exception:
+            pass
+        ok = self.vision.start(wait_seconds=60.0)
+        if ok:
+            self._touch_vision_idle_timer()
+        return ok
 
     def chat(
         self,
@@ -516,5 +557,12 @@ class DualServerManager:
         return r.json()["choices"][0]["message"]["content"].strip()
 
     def shutdown(self) -> None:
+        with self._vision_idle_lock:
+            if self._vision_idle_timer is not None:
+                try:
+                    self._vision_idle_timer.cancel()
+                except Exception:
+                    pass
+                self._vision_idle_timer = None
         self.brain.stop()
         self.vision.stop()

@@ -146,9 +146,11 @@ class PhoenixConfig:
     brain_port: int = int(os.environ.get("PHOENIX_BRAIN_PORT", "8123"))
     vision_port: int = int(os.environ.get("PHOENIX_VISION_PORT", "8124"))
     brain_ctx: int = int(os.environ.get("PHOENIX_BRAIN_CTX", "16384"))
-    vision_ctx: int = int(os.environ.get("PHOENIX_VISION_CTX", "4096"))
+    vision_ctx: int = int(os.environ.get("PHOENIX_VISION_CTX", "2048"))
     brain_ngl: int = int(os.environ.get("PHOENIX_GPU_LAYERS", "99"))
     vision_threads: int = int(os.environ.get("PHOENIX_VISION_THREADS", str(max(4, (os.cpu_count() or 8) - 2))))
+    vision_idle_timeout_sec: int = int(os.environ.get("PHOENIX_VISION_IDLE_SEC", "90"))
+    vision_min_free_ram_gb: float = float(os.environ.get("PHOENIX_VISION_MIN_FREE_RAM_GB", "4.5"))
     require_gpu: bool = os.environ.get("PHOENIX_REQUIRE_GPU", "1") != "0"
 
     needle_min_confidence: float = float(os.environ.get("PHOENIX_NEEDLE_CONF", "0.15"))

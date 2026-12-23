@@ -77,6 +77,7 @@ def main() -> int:
         ("intent:screen_read", "tell me the answer of the question on my screen", lambda it: it and it.kind == "screen_read"),
         ("intent:whatsapp_unread", "check my unread whatsapp messages", lambda it: it and it.kind == "check_unread_whatsapp"),
         ("intent:volume", "set volume to 50%", lambda it: it and it.kind == "control_system" and it.action == "set_volume" and it.value == 50),
+        ("intent:trim_ram", "free up ram", lambda it: it and it.kind == "control_system" and it.action == "trim_ram"),
         ("intent:compound_passthrough", "search for best local LLM agent harnesses in a new tab, then open notepad and type Phoenix test passed", lambda it: it is None),
     ]
     for label, prompt, pred in intent_cases:

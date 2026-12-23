@@ -231,6 +231,13 @@ class TurnIntentRouter:
         hk = self._extract_hotkey_combo(raw)
         if hk:
             return TurnIntent(kind="press_hotkey", query=hk, confidence=0.98)
+        # Zero-latency RAM trim trigger ("free up ram", "clear ram", "optimize memory")
+        _RAM_PHRASES = (
+            "free up ram", "free ram", "clear ram", "trim ram", "optimize ram", "clean ram",
+            "free up memory", "free memory", "clear memory", "optimize memory",
+        )
+        if any(p in low for p in _RAM_PHRASES):
+            return TurnIntent(kind="control_system", action="trim_ram", value=-1, confidence=0.98)
         # Compound multi-step commands (e.g. "play X on youtube, then open notepad and type Y")
         # must go to the multi-step planner instead of stopping after a single fast-path action.
         _COMPOUND_MARKERS = (

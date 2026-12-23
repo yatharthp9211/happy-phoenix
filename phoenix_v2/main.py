@@ -400,6 +400,14 @@ class PhoenixOrchestrator:
             if np and (np.get("title") or np.get("artist")):
                 return (True, f"Now playing: {np.get('title', 'Unknown')} — {np.get('artist', '')} ({np.get('status', '')})".strip())
             return (True, "Nothing is currently playing via Windows media controls.")
+        if act == "trim_ram":
+            res = ws.trim_background_ram(skip_foreground=True)
+            return (
+                True,
+                f"Trimmed {res['trimmed_procs']} background processes — RAM: "
+                f"{res['used_before_gb']:.2f} → {res['used_after_gb']:.2f} GB "
+                f"({res['avail_after_gb']:.2f} GB free).",
+            )
         return (False, f"Unsupported system control action: {act}")
 
     def handle_user_turn(self, text: str, session_id: Optional[str] = None, _from_gemini_qa: bool = False) -> str:

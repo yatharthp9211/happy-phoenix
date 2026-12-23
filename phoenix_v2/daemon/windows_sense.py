@@ -824,6 +824,106 @@ def take_screenshot_file() -> tuple[bool, str]:
         return (False, f"Screenshot failed: {exc}")
 
 
+def get_system_ram_gb() -> tuple[float, float, float]:
+    """Return (used_gb, avail_gb, total_gb) via Win32 GlobalMemoryStatusEx."""
+    if not IS_WINDOWS:
+        return (0.0, 0.0, 0.0)
+    try:
+        class _MEMSTAT(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        st = _MEMSTAT()
+        st.dwLength = ctypes.sizeof(_MEMSTAT)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            gb = 1024.0 ** 3
+            tot = st.ullTotalPhys / gb
+            avail = st.ullAvailPhys / gb
+            return (tot - avail, avail, tot)
+    except Exception:
+        pass
+    return (0.0, 0.0, 0.0)
+
+
+def trim_background_ram(
+    skip_foreground: bool = True,
+    skip_names: tuple[str, ...] = ("llama-server.exe", "dwm.exe", "csrss.exe", "smss.exe", "wininit.exe"),
+) -> dict[str, Any]:
+    """Trim idle working sets of background Windows processes via psapi.EmptyWorkingSet.
+
+    Keeps all apps open and running while moving cold pages into Windows Memory Compression / Standby.
+    Skips the active foreground window and llama-server.exe so active work never stutters.
+    """
+    import gc
+
+    used0, avail0, tot = get_system_ram_gb()
+    if not IS_WINDOWS:
+        return {"trimmed_procs": 0, "used_before_gb": 0.0, "used_after_gb": 0.0, "avail_after_gb": 0.0, "total_gb": 0.0}
+
+    gc.collect()
+    trimmed = 0
+    try:
+        kernel32 = ctypes.windll.kernel32
+        psapi = ctypes.windll.psapi
+        user32 = ctypes.windll.user32
+
+        fg_pid = 0
+        if skip_foreground:
+            hwnd = user32.GetForegroundWindow()
+            if hwnd:
+                pid_c = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_c))
+                fg_pid = int(pid_c.value)
+
+        pids = (ctypes.c_ulong * 2048)()
+        cb_needed = ctypes.c_ulong(0)
+        if psapi.EnumProcesses(ctypes.byref(pids), ctypes.sizeof(pids), ctypes.byref(cb_needed)):
+            count = min(2048, cb_needed.value // ctypes.sizeof(ctypes.c_ulong))
+            skip_set = {s.lower() for s in skip_names}
+            name_buf = ctypes.create_unicode_buffer(512)
+            # PROCESS_QUERY_LIMITED_INFORMATION (0x1000) | PROCESS_SET_QUOTA (0x0100)
+            access = 0x1000 | 0x0100
+            for i in range(count):
+                pid = int(pids[i])
+                if pid <= 4 or (skip_foreground and pid == fg_pid):
+                    continue
+                h = kernel32.OpenProcess(access, False, pid)
+                if not h:
+                    continue
+                try:
+                    sz = ctypes.c_ulong(512)
+                    exe_name = ""
+                    if kernel32.QueryFullProcessImageNameW(h, 0, name_buf, ctypes.byref(sz)):
+                        exe_name = name_buf.value.rsplit("\\", 1)[-1].lower()
+                    if exe_name in skip_set:
+                        continue
+                    if psapi.EmptyWorkingSet(h):
+                        trimmed += 1
+                finally:
+                    kernel32.CloseHandle(h)
+    except Exception:
+        pass
+
+    used1, avail1, _ = get_system_ram_gb()
+    return {
+        "trimmed_procs": trimmed,
+        "used_before_gb": round(used0, 2),
+        "used_after_gb": round(used1, 2),
+        "avail_after_gb": round(avail1, 2),
+        "total_gb": round(tot, 2),
+        "freed_gb": round(max(0.0, used0 - used1), 2),
+    }
+
+
 def get_system_snapshot() -> dict[str, Any]:
     """Compact live snapshot of Windows 11 awareness signals (0 VRAM)."""
     fs, fs_reason = is_fullscreen_or_busy()
