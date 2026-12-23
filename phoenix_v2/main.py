@@ -789,7 +789,7 @@ class PhoenixOrchestrator:
             )
             if custom_sys:
                 sys_prompt = f"{sys_prompt}\n\nUser custom instructions:\n{custom_sys}"
-            reply = self._brain_stream_call(sys_prompt, text, temperature=0.7, history=prior_turns, session_id=session_id)
+            reply = self._brain_agent_call(sys_prompt, text, temperature=0.5, history=prior_turns, session_id=session_id)
             self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)
             self.bus.emit(EventType.STATUS_CHANGE, {"state": "idle", "color": "green"})
             if not self.dry_run and not session_id:
@@ -1162,6 +1162,210 @@ class PhoenixOrchestrator:
         )
         self.bus.emit(EventType.ASSISTANT_STREAM_END, {"text": full_text, "session_id": session_id}, source="brain")
         return full_text
+
+    def _dispatch_brain_tool(self, name: str, args: dict[str, Any], user_text: str = "") -> str:
+        """Execute a local tool requested directly by the main 8B brain."""
+        if self.dry_run:
+            return f"[DRY_RUN] Executed {name}({args})"
+
+        try:
+            if name == "read_screen":
+                q = str(args.get("question") or user_text or "").strip()
+                ctx = self._capture_universal_screen_context(user_question=q)
+                return ctx if ctx else "Could not read any clear text or visual content from the current screen."
+
+            if name == "click_on_screen":
+                target = str(args.get("target") or "").strip()
+                if not target:
+                    return "Error: missing target element to click."
+                ord_idx, ord_noun = self.agent_desktop._extract_ordinal_and_role(target)
+                is_ord = (ord_idx > 0) or bool(ord_noun)
+                hit = (
+                    self.agent_desktop.find_and_click(target, ordinal=ord_idx, element_type=ord_noun, julia=self.julia)
+                    if self.agent_desktop.available
+                    else None
+                )
+                if not hit and not is_ord:
+                    hit = self.mirage.click_text(target) or self.uia.find_and_click_element(target)
+                if not hit and not is_ord and self.cfg.vision_model_path:
+                    from phoenix_v2.hands.vision_som import click_via_lfv_som
+
+                    hit = click_via_lfv_som(self.servers, target, dry_run=self.dry_run)
+                return hit if hit else f"Could not find '{target}' on the current screen."
+
+            if name == "type_on_screen":
+                from phoenix_v2.hands.whatsapp_driver import _input_unicode
+                import time as _time
+
+                txt = str(args.get("text") or "")
+                target = str(args.get("target") or "").strip()
+                press_enter = bool(args.get("press_enter", False))
+                if target:
+                    if self.agent_desktop.available:
+                        self.agent_desktop.find_and_click(target, julia=self.julia)
+                    else:
+                        self.mirage.click_text(target) or self.uia.find_and_click_element(target)
+                    _time.sleep(0.25)
+                _input_unicode(txt)
+                if press_enter:
+                    self.executor._do_hotkey("enter")
+                return f"Typed '{txt[:80]}'" + (" and pressed Enter." if press_enter else ".")
+
+            if name == "press_hotkey":
+                keys = str(args.get("keys") or "").strip()
+                if not keys:
+                    return "Error: missing keys."
+                return self.executor._do_hotkey(keys)
+
+            if name == "open_app":
+                app_name = str(args.get("app_name") or "").strip()
+                if not app_name:
+                    return "Error: missing app_name."
+                plan = parse_checkpoint_plan(f"open {app_name}")
+                res = self.executor.execute_batch(goal=f"open {app_name}", plan=plan)
+                return f"{res.status}: {res.observation}"
+
+            if name == "control_system":
+                action = str(args.get("action") or "").strip().lower()
+                val = args.get("value")
+                if action == "trim_ram":
+                    from phoenix_v2.daemon.windows_sense import trim_background_ram
+
+                    tr = trim_background_ram(skip_foreground=True)
+                    return (
+                        f"Freed {tr['freed_mb']:.0f} MB across {tr['trimmed_count']} background processes. "
+                        f"RAM now: {tr['after_used_gb']:.2f}/{tr['total_gb']:.2f} GB used ({tr['after_avail_gb']:.2f} GB free)."
+                    )
+                if action == "battery_status":
+                    snap = get_system_snapshot()
+                    return f"Battery/System snapshot: {snap}"
+                if action == "screenshot":
+                    res = self.executor.execute_batch(goal="take a screenshot", plan=parse_checkpoint_plan("take a screenshot"))
+                    return f"{res.status}: {res.observation}"
+                cmd_map = {
+                    "volume_set": f"set volume to {val}%" if val is not None else "volume status",
+                    "volume_up": "volume up",
+                    "volume_down": "volume down",
+                    "mute": "mute volume",
+                    "brightness_set": f"set brightness to {val}%" if val is not None else "brightness status",
+                }
+                step_txt = cmd_map.get(action, action)
+                res = self.executor.execute_batch(goal=step_txt, plan=parse_checkpoint_plan(step_txt))
+                return f"{res.status}: {res.observation}"
+
+            if name == "check_notifications":
+                recent = self.notifs.recent(limit=10)
+                if not recent:
+                    return "No recent notifications captured."
+                return "\n".join(f"- [{n.app}] {n.title}: {n.body}" for n in recent)
+
+            if name == "youtube_control":
+                action = str(args.get("action") or "open").strip().lower()
+                query = str(args.get("query") or "").strip()
+                return str(self.youtube.run_action(action, query=query))
+
+            if name == "web_search":
+                query = str(args.get("query") or "").strip()
+                if not query:
+                    return "Error: missing search query."
+                plan = parse_checkpoint_plan(f"google {query}")
+                res = self.executor.execute_batch(goal=f"search {query}", plan=plan)
+                return f"{res.status}: {res.observation}"
+
+            if name == "whatsapp_action":
+                action = str(args.get("action") or "check_unread").strip().lower()
+                contact = str(args.get("contact") or "").strip()
+                message = str(args.get("message") or "").strip()
+                if action == "check_unread":
+                    unread = self.whatsapp.list_unread_chats()
+                    return f"Unread WhatsApp chats: {unread}" if unread else "No unread WhatsApp chats found."
+                if action == "read_chat" and contact:
+                    msgs = self.whatsapp.read_recent_messages(contact)
+                    return f"Recent messages from {contact}: {msgs}" if msgs else f"Could not read messages from {contact}."
+                if action == "draft_reply" and contact:
+                    self.db.add_approval(f"whatsapp:{contact}", message or "(draft)", "Brain-requested WhatsApp draft")
+                    return f"Drafted reply to {contact} for approval: '{message}'."
+                return "Error: missing contact for WhatsApp action."
+
+            return f"Unknown tool: {name}"
+        except Exception as exc:
+            return f"Tool '{name}' failed: {exc}"
+
+    def _brain_agent_call(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.5,
+        history: Optional[list[dict[str, str]]] = None,
+        session_id: Optional[str] = None,
+        max_rounds: int = 4,
+    ) -> str:
+        """Run the main 8B brain with full local tool access so it can invoke any tool it needs."""
+        from phoenix_v2.brain.brain_tools import BRAIN_TOOLS, TOOL_LABELS
+
+        if self.dry_run or not self.servers.brain.is_healthy(timeout=0.5):
+            return self._brain_stream_call(
+                system_prompt, user_prompt, temperature=temperature, history=history, session_id=session_id
+            )
+
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+        if history:
+            for turn in history[-20:]:
+                role = turn.get("role")
+                content = (turn.get("content") or "").strip()
+                if role in ("user", "assistant") and content:
+                    messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": user_prompt})
+
+        used_screen_read = False
+        final_text = ""
+
+        for round_idx in range(max_rounds):
+            try:
+                think_now = used_screen_read
+                content, tool_calls, raw_msg = self.servers.chat_with_tools(
+                    messages,
+                    tools=BRAIN_TOOLS,
+                    temperature=0.2 if think_now else temperature,
+                    max_tokens=4096 if think_now else 1536,
+                    enable_thinking=think_now,
+                )
+            except Exception:
+                if round_idx == 0:
+                    return self._brain_stream_call(
+                        system_prompt, user_prompt, temperature=temperature, history=history, session_id=session_id
+                    )
+                break
+
+            if not tool_calls:
+                final_text = content
+                break
+
+            asst_msg: dict[str, Any] = {"role": "assistant", "content": raw_msg.get("content") or ""}
+            if raw_msg.get("tool_calls"):
+                asst_msg["tool_calls"] = raw_msg["tool_calls"]
+            messages.append(asst_msg)
+
+            for tc in tool_calls:
+                t_name = tc["name"]
+                t_args = tc.get("arguments") or {}
+                t_id = tc.get("id") or "call_0"
+                if t_name == "read_screen":
+                    used_screen_read = True
+                self.bus.emit(
+                    EventType.STATUS_CHANGE,
+                    {"state": "working", "label": TOOL_LABELS.get(t_name, f"Running {t_name}..."), "color": "blue"},
+                )
+                obs = self._dispatch_brain_tool(t_name, t_args, user_text=user_prompt)
+                messages.append({"role": "tool", "tool_call_id": t_id, "name": t_name, "content": str(obs)})
+
+        if not (final_text or "").strip():
+            final_text = "I ran the tool, but didn't get a final summary back—try asking once more."
+
+        self.bus.emit(EventType.ASSISTANT_STREAM_START, {"session_id": session_id}, source="brain")
+        self.bus.emit(EventType.ASSISTANT_STREAM_CHUNK, {"chunk": final_text, "session_id": session_id}, source="brain")
+        self.bus.emit(EventType.ASSISTANT_STREAM_END, {"text": final_text, "session_id": session_id}, source="brain")
+        return final_text
 
     def self_check(self) -> dict[str, Any]:
         gpu_ok, gpu_info = self.servers.has_gpu()

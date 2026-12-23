@@ -1,0 +1,246 @@
+"""OpenAI-compatible local tool registry for Phoenix v2's main 8B brain.
+
+Gives the main brain direct access to Phoenix's real local drivers (vision/screen reading,
+UI clicking/typing, hotkeys, app launching, system controls, notifications, YouTube, web
+search, and WhatsApp) so it can inspect its available tools and invoke them whenever needed
+instead of denying a request.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+TOOL_LABELS: dict[str, str] = {
+    "read_screen": "Reading your screen...",
+    "click_on_screen": "Clicking on screen...",
+    "type_on_screen": "Typing on screen...",
+    "press_hotkey": "Pressing shortcut...",
+    "open_app": "Opening app...",
+    "control_system": "Adjusting system...",
+    "check_notifications": "Checking notifications...",
+    "youtube_control": "Controlling YouTube...",
+    "web_search": "Searching the web...",
+    "whatsapp_action": "Checking WhatsApp...",
+}
+
+
+BRAIN_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_screen",
+            "description": (
+                "Capture and read the user's current Windows screen using Phoenix's local vision "
+                "model (Qwen3VL-4B) and OCR. Call this whenever the user asks about, wants you to "
+                "solve, explain, inspect, or check anything visible on their screen (questions, "
+                "math/physics/chemistry problems, code errors, settings toggles, articles, or open windows)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "What to look for or answer from the current screen.",
+                    }
+                },
+                "required": ["question"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "click_on_screen",
+            "description": (
+                "Click a visible UI element, button, link, tab, toggle, or switch on the user's "
+                "current screen using UI Automation, OCR, and Set-of-Mark vision."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "Visible label or description of the UI element to click.",
+                    }
+                },
+                "required": ["target"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "type_on_screen",
+            "description": "Type text into the active input field or a named textbox on screen.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "Exact text to type.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Optional target textbox label to focus first.",
+                    },
+                    "press_enter": {
+                        "type": "boolean",
+                        "description": "Whether to press Enter after typing.",
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "press_hotkey",
+            "description": (
+                "Press a Windows keyboard shortcut or single key (e.g. 'win+ctrl+s', 'ctrl+c', "
+                "'alt+tab', 'enter', 'esc')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "keys": {
+                        "type": "string",
+                        "description": "Shortcut combo joined by '+' (e.g. 'win+ctrl+s').",
+                    }
+                },
+                "required": ["keys"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_app",
+            "description": (
+                "Launch any installed Windows application by name (e.g. 'notepad', 'calculator', "
+                "'settings', 'chrome', 'spotify', 'whatsapp', 'vscode', 'file explorer')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "app_name": {
+                        "type": "string",
+                        "description": "Name of the Windows app to open.",
+                    }
+                },
+                "required": ["app_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_system",
+            "description": (
+                "Control Windows hardware/system utilities: volume, brightness, battery status, "
+                "taking a screenshot, or freeing up background RAM."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "volume_set",
+                            "volume_up",
+                            "volume_down",
+                            "mute",
+                            "brightness_set",
+                            "battery_status",
+                            "screenshot",
+                            "trim_ram",
+                        ],
+                        "description": "The system action to perform.",
+                    },
+                    "value": {
+                        "type": "integer",
+                        "description": "Optional percentage (0-100) for volume_set or brightness_set.",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_notifications",
+            "description": "Read recent Windows 11 notifications (WhatsApp, Discord, Email, etc.).",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "youtube_control",
+            "description": "Search, play, pause, resume, skip ad, mute, or control YouTube.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["search", "play", "pause", "resume", "skip_ad", "next", "previous", "mute", "fullscreen", "open"],
+                        "description": "YouTube action to perform.",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Search query or video name (for search/play).",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web in the user's browser for live or up-to-date information.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query.",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "whatsapp_action",
+            "description": "Check unread WhatsApp chats or read/draft a message to a named contact.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["check_unread", "read_chat", "draft_reply"],
+                        "description": "WhatsApp operation.",
+                    },
+                    "contact": {
+                        "type": "string",
+                        "description": "Contact name (required for read_chat or draft_reply).",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Message text to draft (for draft_reply).",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+]

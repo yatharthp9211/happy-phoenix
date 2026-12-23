@@ -391,6 +391,100 @@ class DualServerManager:
                 content = reasoning
         return content
 
+    def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        temperature: float = 0.4,
+        max_tokens: int = 1536,
+        enable_thinking: Optional[bool] = False,
+    ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+        """Call /v1/chat/completions with OpenAI-format tools and return (content, tool_calls, raw_msg)."""
+        import json as _json
+
+        payload: dict[str, Any] = {
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        if enable_thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
+
+        r = requests.post(f"{self.brain.base_url}/v1/chat/completions", json=payload, timeout=120)
+        r.raise_for_status()
+        r.encoding = "utf-8"
+        data = r.json()
+        msg = data["choices"][0]["message"]
+        content = (msg.get("content") or "").strip()
+        raw_calls = msg.get("tool_calls") or []
+
+        parsed_calls: list[dict[str, Any]] = []
+        for idx, tc in enumerate(raw_calls):
+            fn = tc.get("function") or {}
+            name = str(fn.get("name") or "").strip()
+            if not name:
+                continue
+            raw_args = fn.get("arguments")
+            if isinstance(raw_args, dict):
+                args = raw_args
+            elif isinstance(raw_args, str) and raw_args.strip():
+                try:
+                    args = _json.loads(raw_args)
+                    if not isinstance(args, dict):
+                        args = {}
+                except Exception:
+                    args = {}
+            else:
+                args = {}
+            parsed_calls.append(
+                {
+                    "id": str(tc.get("id") or f"call_{idx}"),
+                    "name": name,
+                    "arguments": args,
+                }
+            )
+
+        if not content and not parsed_calls:
+            reasoning = (msg.get("reasoning_content") or "").strip()
+            if reasoning:
+                try:
+                    fin_msgs = list(messages) + [
+                        {"role": "assistant", "content": f"Draft scratchpad:\n{reasoning[-3500:]}"},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Finish the final step if needed and present only the clean, "
+                                "concise final answer clearly. Do not repeat the scratchpad."
+                            ),
+                        },
+                    ]
+                    fin_payload: dict[str, Any] = {
+                        "messages": fin_msgs,
+                        "temperature": 0.1,
+                        "max_tokens": 512,
+                        "stream": False,
+                        "chat_template_kwargs": {"enable_thinking": False},
+                    }
+                    fr = requests.post(
+                        f"{self.brain.base_url}/v1/chat/completions",
+                        json=fin_payload,
+                        timeout=60,
+                    )
+                    fr.raise_for_status()
+                    fr.encoding = "utf-8"
+                    fin_content = (fr.json()["choices"][0]["message"].get("content") or "").strip()
+                    if fin_content:
+                        content = fin_content
+                except Exception:
+                    pass
+                if not content:
+                    content = reasoning
+
+        return (content, parsed_calls, msg)
+
     def chat_stream(
         self,
         messages: list[dict[str, Any]],
