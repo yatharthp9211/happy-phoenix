@@ -180,7 +180,7 @@ class PhoenixOrchestrator:
             return f"VISION_FALLBACK_ERROR: {exc}"
 
     def _capture_universal_screen_context(self, user_question: str = "") -> str:
-        """Capture visible window title + Mirage CPU OCR + Liquid-Fusion-VL-2B when visual/math/state detail is needed."""
+        """Capture visible window title + Qwen3-VL / VLM visual reading (preferred for math/visuals) or Mirage CPU OCR."""
         parts: list[str] = []
         try:
             _, top_title = self.agent_desktop._get_top_visible_non_phoenix_window()
@@ -188,13 +188,6 @@ class PhoenixOrchestrator:
                 parts.append(f"Visible window: {top_title}")
         except Exception:
             pass
-        ocr_text = ""
-        try:
-            ocr_text = (self.mirage.read_screen_text(max_chars=2800) or "").strip()
-        except Exception:
-            ocr_text = ""
-        if ocr_text:
-            parts.append(f"Visible screen text (OCR):\n{ocr_text}")
 
         q_low = (user_question or "").lower()
         _VISUAL_CUES = (
@@ -202,22 +195,50 @@ class PhoenixOrchestrator:
             "image", "photo", "picture", "color", "icon", "button", "toggle", "switch",
             "turned on", "turned off", "on or off", "selected", "checked", "what is on", "see the screen",
         )
-        needs_vlm = (len(ocr_text) < 60) or any(c in q_low for c in _VISUAL_CUES)
-        if needs_vlm and (not self.dry_run) and self.cfg.vision_model_path:
+        wants_vlm = any(c in q_low for c in _VISUAL_CUES)
+        vlm_text = ""
+        if wants_vlm and (not self.dry_run) and self.cfg.vision_model_path:
+            try:
+                from phoenix_v2.hands.vision_som import capture_downscaled_screen_png
+
+                png_bytes, _, _, _, _, _ = capture_downscaled_screen_png(max_width=1120)
+                if png_bytes:
+                    vlm_prompt = (
+                        f"The user asks: {user_question}\n"
+                        "Carefully transcribe the exact visible question, every matrix/equation/exponent/fraction symbol, "
+                        "all answer options (A/B/C/D), and any relevant On/Off UI toggle states. Do NOT solve yet — transcribe accurately."
+                    )
+                    vis = self.servers.vision_describe(png_bytes, vlm_prompt, max_tokens=360)
+                    if vis and not str(vis).startswith(("VISION_", "[OFFLINE")):
+                        vlm_text = vis.strip()
+            except Exception:
+                vlm_text = ""
+
+        if vlm_text:
+            # Use clean VLM transcription alone so garbled OCR math symbols don't poison the 8B solver
+            parts.append(f"Visual screen reading (Vision VLM):\n{vlm_text}")
+            return "\n\n".join(parts)
+
+        ocr_text = ""
+        try:
+            ocr_text = (self.mirage.read_screen_text(max_chars=2800) or "").strip()
+        except Exception:
+            ocr_text = ""
+        if ocr_text:
+            parts.append(f"Visible screen text (OCR):\n{ocr_text}")
+        elif (not self.dry_run) and self.cfg.vision_model_path:
             try:
                 from phoenix_v2.hands.vision_som import capture_downscaled_screen_png
 
                 png_bytes, _, _, _, _, _ = capture_downscaled_screen_png(max_width=960)
                 if png_bytes:
-                    vlm_prompt = (
-                        f"The user asks: {user_question}\n"
-                        "Transcribe any visible question/equations/options and describe relevant UI states (e.g. On/Off toggles, highlighted buttons) accurately."
-                        if user_question
-                        else "Transcribe all visible text, questions, equations, options, and On/Off toggle states on this screen."
+                    vis = self.servers.vision_describe(
+                        png_bytes,
+                        "Transcribe all visible text, questions, equations, options, and On/Off toggle states on this screen.",
+                        max_tokens=320,
                     )
-                    vis = self.servers.vision_describe(png_bytes, vlm_prompt, max_tokens=280)
                     if vis and not str(vis).startswith(("VISION_", "[OFFLINE")):
-                        parts.append(f"Visual screen reading (Liquid-Fusion-VL-2B):\n{vis}")
+                        parts.append(f"Visual screen reading (Vision VLM):\n{vis.strip()}")
             except Exception:
                 pass
         return "\n\n".join(parts)
@@ -612,7 +633,7 @@ class PhoenixOrchestrator:
                             "If it is a math/physics/chemistry/coding question with options (A/B/C/D), solve it carefully step-by-step and state the final option clearly."
                         )
                         user_prompt = f"User request: {text}\n\n{screen_ctx}"
-                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=900, enable_thinking=False)
+                        reply = self._brain_call(sys_prompt, user_prompt, temperature=0.2, max_tokens=2048, enable_thinking=True)
                         if not (reply or "").strip():
                             reply = "I read the screen, but the brain returned an empty answer. Try asking again with the question clearly visible."
                 self.db.log_message("Phoenix", app_key, "out", reply, auto_handled=False)

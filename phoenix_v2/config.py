@@ -116,9 +116,14 @@ def discover_vision_model() -> tuple[Optional[Path], Optional[Path]]:
     m = Path(env_m) if env_m and _safe_is_file(Path(env_m)) else _find_first_file(
         [MODELS_DIR / "vision"], "*.gguf", exclude_substr="mmproj"
     )
-    p = Path(env_p) if env_p and _safe_is_file(Path(env_p)) else _find_first_file(
-        [MODELS_DIR / "vision", DOWNLOADS_DIR], "*mmproj*.gguf"
-    )
+    if env_p and _safe_is_file(Path(env_p)):
+        p: Optional[Path] = Path(env_p)
+    else:
+        # Always prefer an mmproj inside MODELS_DIR/vision (paired with the vision model)
+        # before falling back to Downloads (prevents grabbing a larger unrelated mmproj from Downloads).
+        p = _find_first_file([MODELS_DIR / "vision"], "*mmproj*.gguf") or _find_first_file(
+            [DOWNLOADS_DIR], "*mmproj*.gguf"
+        )
     return m, p
 
 
