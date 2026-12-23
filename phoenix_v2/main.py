@@ -1302,6 +1302,14 @@ class PhoenixOrchestrator:
                     from phoenix_v2.hands.vision_som import click_via_lfv_som
 
                     hit = click_via_lfv_som(self.servers, target, dry_run=self.dry_run)
+                if hit:
+                    try:
+                        from phoenix_v2.daemon.windows_sense import get_foreground_window_info
+                        fg = get_foreground_window_info()
+                        if "spotify" in str(fg.get("process_name", "")).lower() or "spotify" in str(fg.get("title", "")).lower():
+                            self.executor._do_hotkey("enter")
+                    except Exception:
+                        pass
                 return hit if hit else f"Could not find '{target}' on the current screen."
 
             if name == "type_on_screen":
@@ -1372,6 +1380,40 @@ class PhoenixOrchestrator:
                 action = str(args.get("action") or "open").strip().lower()
                 query = str(args.get("query") or "").strip()
                 return str(self.youtube.execute_action(action, query=query))
+
+            if name == "spotify_control":
+                action = str(args.get("action") or "play").strip().lower()
+                query = str(args.get("query") or "").strip()
+                if action in ("pause", "resume", "next", "previous"):
+                    from phoenix_v2.daemon.windows_sense import control_media
+                    ok, msg = control_media(action, app_hint="spotify")
+                    return msg if ok else f"Could not {action} Spotify ({msg})."
+                if not query:
+                    return "Error: missing song or search query for Spotify."
+                import time as _time
+                plan = parse_checkpoint_plan("open spotify")
+                self.executor.execute_batch(goal="open spotify", plan=plan)
+                _time.sleep(0.7)
+                self.executor._do_hotkey("ctrl+l")
+                _time.sleep(0.35)
+                self.executor._do_hotkey("ctrl+a")
+                _time.sleep(0.1)
+                from phoenix_v2.hands.whatsapp_driver import _input_unicode
+                _input_unicode(query)
+                _time.sleep(0.55)
+                self.executor._do_hotkey("enter")
+                if action == "play":
+                    _time.sleep(1.2)
+                    hit = (
+                        self.agent_desktop.find_and_click(query, julia=self.julia)
+                        if self.agent_desktop.available
+                        else None
+                    ) or self.mirage.click_text(query)
+                    if hit:
+                        _time.sleep(0.15)
+                        self.executor._do_hotkey("enter")
+                        return f"Searched '{query}' in Spotify (Ctrl+L) and started playing it."
+                return f"Searched '{query}' in Spotify using Ctrl+L."
 
             if name == "web_search":
                 query = str(args.get("query") or "").strip()
@@ -1585,6 +1627,7 @@ class PhoenixOrchestrator:
 
         used_screen_read = False
         final_text = ""
+        last_tool_obs = ""
 
         for round_idx in range(max_rounds):
             try:
@@ -1648,10 +1691,11 @@ class PhoenixOrchestrator:
                     {"state": st_name, "label": TOOL_LABELS.get(t_name, f"Running {t_name}..."), "color": st_color},
                 )
                 obs = self._dispatch_brain_tool(t_name, t_args, user_text=user_prompt)
+                last_tool_obs = str(obs or "").strip()
                 messages.append({"role": "tool", "tool_call_id": t_id, "name": t_name, "content": str(obs)})
 
         if not (final_text or "").strip():
-            final_text = "I ran the tool, but didn't get a final summary back—try asking once more."
+            final_text = last_tool_obs or "Done."
 
         self.bus.emit(EventType.ASSISTANT_STREAM_START, {"session_id": session_id}, source="brain")
         self.bus.emit(EventType.ASSISTANT_STREAM_CHUNK, {"chunk": final_text, "session_id": session_id}, source="brain")

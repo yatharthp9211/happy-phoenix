@@ -556,7 +556,7 @@ def create_main_app_window(
                 ("chat", "  Agent Chat", 0),
                 ("check_circle", "  Approvals Pending", 1),
                 ("users", "  Friends / Whitelist", 2),
-                ("brain", "  Memory & Knowledge", 3),
+                ("brain", "  Memory && Knowledge", 3),
                 ("sliders", "  Settings && Mood", 4),
                 ("book_open", "  Study && Focus", 5),
             ]
@@ -2337,6 +2337,12 @@ def create_main_app_window(
                     str(ev.payload.get("message", "Something went wrong.")),
                     str(ev.payload.get("retry_prompt", "")),
                 )
+            elif ev.type == EventType.USER_MESSAGE and ev.source != "main_app":
+                ev_sid = ev.payload.get("session_id")
+                txt = str(ev.payload.get("text", "")).strip()
+                if txt and (not self._current_session_id or not ev_sid or ev_sid == self._current_session_id):
+                    self._add_message_bubble(txt, is_user=True)
+                self._refresh_sessions_list()
             elif ev.type == EventType.APPROVAL_REQUIRED:
                 self._refresh_approvals()
             elif ev.type == EventType.SESSION_CHANGED and ev.source != "main_app":

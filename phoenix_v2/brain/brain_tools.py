@@ -20,6 +20,7 @@ TOOL_LABELS: dict[str, str] = {
     "control_system": "Adjusting system...",
     "check_notifications": "Checking notifications...",
     "youtube_control": "Controlling YouTube...",
+    "spotify_control": "Controlling Spotify...",
     "web_search": "Searching the web...",
     "whatsapp_action": "Checking WhatsApp...",
     "ask_user": "Waiting for your reply...",
@@ -200,6 +201,31 @@ BRAIN_TOOLS: list[dict[str, Any]] = [
                     "query": {
                         "type": "string",
                         "description": "Search query or video name (for search/play).",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_control",
+            "description": (
+                "Control Spotify desktop: search or play a song/artist/playlist using Ctrl+L in Spotify, "
+                "or pause, resume, skip to next, or go to previous track."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["play", "search", "pause", "resume", "next", "previous"],
+                        "description": "Spotify action to perform.",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Song, artist, or playlist name (for play/search).",
                     },
                 },
                 "required": ["action"],

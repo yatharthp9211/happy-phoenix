@@ -135,7 +135,7 @@ class PinnedAppsWorkflowPack:
                 pyautogui.press("enter")
             return SkillPackResult(True, True, f"[{self.name}] Opened {app_name} and sent prompt", self.name)
 
-        # 2. Spotify: "play believer on spotify"
+        # 2. Spotify: "play believer on spotify" (uses Ctrl+L search in Spotify)
         m = self._SPOTIFY_PLAY_RE.match(s)
         if m:
             song = m.group(1).strip()
@@ -146,17 +146,19 @@ class PinnedAppsWorkflowPack:
                 return SkillPackResult(
                     True,
                     True,
-                    f"[DRY_RUN][{self.name}] {launch_msg} -> Ctrl+K '{song}' + Enter",
+                    f"[DRY_RUN][{self.name}] {launch_msg} -> Ctrl+L '{song}' + Enter",
                     self.name,
                 )
             if pyautogui:
-                time.sleep(1.4)
-                pyautogui.hotkey("ctrl", "k")
+                time.sleep(1.2)
+                pyautogui.hotkey("ctrl", "l")
                 time.sleep(0.35)
+                pyautogui.hotkey("ctrl", "a")
+                time.sleep(0.1)
                 pyautogui.write(song, interval=0.02)
-                time.sleep(0.6)
+                time.sleep(0.55)
                 pyautogui.press("enter")
-            return SkillPackResult(True, True, f"[{self.name}] Playing '{song}' on Spotify", self.name)
+            return SkillPackResult(True, True, f"[{self.name}] Searched & queued '{song}' on Spotify via Ctrl+L", self.name)
 
         # 3. Notepad: "write <text> in notepad"
         m = self._NOTEPAD_WRITE_RE.match(s)
