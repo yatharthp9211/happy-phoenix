@@ -226,12 +226,10 @@ class MirageDriver:
             except OSError:
                 pass
 
-    def click_text(self, target: str) -> Optional[str]:
-        """Locate visible text on screen via Mirage OCR and click its bounding-box center."""
+    def locate_text_screen_rect(self, target: str) -> Optional[tuple[str, int, int, int, int, int, float]]:
+        """Return (matched_str, x1, y1, x2, y2, monitor_width, ratio) in screen pixels via Mirage OCR."""
         if self.dry_run:
-            return f"[DRY_RUN Mirage] Clicked '{target}'"
-        if pyautogui is None:
-            return None
+            return (target, 300, 400, 420, 424, 1920, 1.0)
         tmp_path, left, top, width, height = self._capture_monitor_to_temp()
         if tmp_path is None or width <= 0 or height <= 0:
             return None
@@ -243,15 +241,31 @@ class MirageDriver:
             if not match:
                 return None
             matched_str, (x1, y1, x2, y2), ratio = match
-            cx = left + int(((x1 + x2) / 2.0) / 1000.0 * width)
-            cy = top + int(((y1 + y2) / 2.0) / 1000.0 * height)
-            pyautogui.click(cx, cy)
-            return f"Mirage clicked '{matched_str}' at ({cx}, {cy}) [match={ratio:.2f}]"
+            sx1 = left + int((x1 / 1000.0) * width)
+            sy1 = top + int((y1 / 1000.0) * height)
+            sx2 = left + int((x2 / 1000.0) * width)
+            sy2 = top + int((y2 / 1000.0) * height)
+            return (matched_str, sx1, sy1, sx2, sy2, width, ratio)
         finally:
             try:
                 tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def click_text(self, target: str) -> Optional[str]:
+        """Locate visible text on screen via Mirage OCR and click its bounding-box center."""
+        if self.dry_run:
+            return f"[DRY_RUN Mirage] Clicked '{target}'"
+        if pyautogui is None:
+            return None
+        loc = self.locate_text_screen_rect(target)
+        if not loc:
+            return None
+        matched_str, sx1, sy1, sx2, sy2, _w, ratio = loc
+        cx = (sx1 + sx2) // 2
+        cy = (sy1 + sy2) // 2
+        pyautogui.click(cx, cy)
+        return f"Mirage clicked '{matched_str}' at ({cx}, {cy}) [match={ratio:.2f}]"
 
     def click_input_placeholder(self, hint: str = "") -> Optional[str]:
         """Find and click a visible input box placeholder on screen via Mirage OCR (0 VRAM)."""

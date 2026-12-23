@@ -1274,6 +1274,42 @@ class PhoenixOrchestrator:
         self.bus.emit(EventType.ASSISTANT_STREAM_END, {"text": full_text, "session_id": session_id}, source="brain")
         return full_text
 
+    def _play_spotify_track_on_screen(self, target: str) -> Optional[str]:
+        """Hover over a Spotify song row so the left track-number becomes Play, then click Play."""
+        clean = (target or "").strip()
+        if not clean:
+            return None
+        try:
+            import pyautogui  # type: ignore
+            pyautogui.FAILSAFE = False
+        except ImportError:
+            pyautogui = None
+
+        # 1. Locate exact song-title bounding box via Mirage OCR
+        loc = self.mirage.locate_text_screen_rect(clean)
+        if loc and pyautogui is not None:
+            matched_str, sx1, sy1, sx2, sy2, mon_w, ratio = loc
+            cx = (sx1 + sx2) // 2
+            cy = (sy1 + sy2) // 2
+            # Move onto the song row so Spotify reveals the Play button on the left track-number column
+            pyautogui.moveTo(cx, cy, duration=0.12)
+            time.sleep(0.22)
+            # Track-number / Play icon sits ~76px left of the song title start (scaled to monitor width)
+            scale = float(mon_w) / 1920.0 if mon_w > 0 else 1.0
+            play_x = max(12, sx1 - int(round(76.0 * scale)))
+            # Move horizontally along the same row so hover stays active, then click Play
+            pyautogui.moveTo(play_x, cy, duration=0.08)
+            time.sleep(0.08)
+            pyautogui.click(play_x, cy)
+            return f"Hovered '{matched_str}' and clicked Spotify Play button at ({play_x}, {cy}) [match={ratio:.2f}]"
+
+        # 2. Accessibility fallback: click Spotify's 'Play <song>' button directly if exposed
+        if self.agent_desktop.available:
+            hit = self.agent_desktop.find_and_click(f"Play {clean}", julia=self.julia)
+            if hit:
+                return hit
+        return None
+
     def _dispatch_brain_tool(self, name: str, args: dict[str, Any], user_text: str = "") -> str:
         """Execute a local tool requested directly by the main 8B brain."""
         if self.dry_run:
@@ -1289,6 +1325,19 @@ class PhoenixOrchestrator:
                 target = str(args.get("target") or "").strip()
                 if not target:
                     return "Error: missing target element to click."
+                try:
+                    from phoenix_v2.daemon.windows_sense import get_foreground_window_info
+                    fg = get_foreground_window_info()
+                    in_spotify = (
+                        "spotify" in str(fg.get("process_name", "")).lower()
+                        or "spotify" in str(fg.get("title", "")).lower()
+                    )
+                except Exception:
+                    in_spotify = False
+                if in_spotify:
+                    sp_hit = self._play_spotify_track_on_screen(target)
+                    if sp_hit:
+                        return sp_hit
                 ord_idx, ord_noun = self.agent_desktop._extract_ordinal_and_role(target)
                 is_ord = (ord_idx > 0) or bool(ord_noun)
                 hit = (
@@ -1302,14 +1351,6 @@ class PhoenixOrchestrator:
                     from phoenix_v2.hands.vision_som import click_via_lfv_som
 
                     hit = click_via_lfv_som(self.servers, target, dry_run=self.dry_run)
-                if hit:
-                    try:
-                        from phoenix_v2.daemon.windows_sense import get_foreground_window_info
-                        fg = get_foreground_window_info()
-                        if "spotify" in str(fg.get("process_name", "")).lower() or "spotify" in str(fg.get("title", "")).lower():
-                            self.executor._do_hotkey("enter")
-                    except Exception:
-                        pass
                 return hit if hit else f"Could not find '{target}' on the current screen."
 
             if name == "type_on_screen":
@@ -1404,15 +1445,9 @@ class PhoenixOrchestrator:
                 self.executor._do_hotkey("enter")
                 if action == "play":
                     _time.sleep(1.2)
-                    hit = (
-                        self.agent_desktop.find_and_click(query, julia=self.julia)
-                        if self.agent_desktop.available
-                        else None
-                    ) or self.mirage.click_text(query)
-                    if hit:
-                        _time.sleep(0.15)
-                        self.executor._do_hotkey("enter")
-                        return f"Searched '{query}' in Spotify (Ctrl+L) and started playing it."
+                    sp_hit = self._play_spotify_track_on_screen(query)
+                    if sp_hit:
+                        return f"Searched '{query}' in Spotify (Ctrl+L) -> {sp_hit}"
                 return f"Searched '{query}' in Spotify using Ctrl+L."
 
             if name == "web_search":
