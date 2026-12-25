@@ -165,6 +165,8 @@ class PhoenixConfig:
     away_briefing_minutes: int = 30
     silent_draft_mode: bool = os.environ.get("PHOENIX_SILENT_DRAFT", "0") == "1"
     auto_defer_fullscreen_dnd: bool = os.environ.get("PHOENIX_DEFER_FULLSCREEN_DND", "1") != "0"
+    notif_debounce_sec: float = float(os.environ.get("PHOENIX_NOTIF_DEBOUNCE_SEC", "6.5"))
+    notif_max_batch_wait_sec: float = float(os.environ.get("PHOENIX_NOTIF_MAX_WAIT_SEC", "20.0"))
 
     db_path: Path = DATA_DIR / "phoenix.db"
     user_name: str = os.environ.get("PHOENIX_USER_NAME", "Yatharth")

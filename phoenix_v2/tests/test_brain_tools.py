@@ -196,6 +196,70 @@ class TestBrainNativeToolLoop(unittest.TestCase):
         self.assertEqual(intent.kind, "screen_click")
         self.assertEqual(intent.query, "Sapphire")
 
+    def test_consecutive_notifications_coalesced_into_single_reply(self) -> None:
+        import time
+        from phoenix_v2.daemon.event_bus import EventType
+
+        orch = self._make_orch()
+        orch.dry_run = True
+        orch.cfg.notif_debounce_sec = 0.15
+        orch.cfg.notif_max_batch_wait_sec = 1.0
+        orch.whatsapp.open_and_select_chat = MagicMock(return_value="Opened Avika")
+        orch.whatsapp.read_chat_context = MagicMock(return_value="")
+        orch.whatsapp.type_draft = MagicMock(return_value="Typed draft")
+        prompts_seen: list[str] = []
+
+        def fake_brain(_sys: str, user_p: str, **_kw: object) -> str:
+            prompts_seen.append(user_p)
+            return "Haan ho gaya, tumhara hua?"
+
+        orch._brain_call = fake_brain  # type: ignore[method-assign]
+        orch.bus.emit(
+            EventType.NOTIFICATION,
+            {"sender": "Avika", "app": "whatsapp", "body": "Hlo", "_force_debounce": True},
+        )
+        time.sleep(0.05)
+        orch.bus.emit(
+            EventType.NOTIFICATION,
+            {"sender": "Avika", "app": "whatsapp", "body": "Bhojan hua", "_force_debounce": True},
+        )
+        deadline = time.monotonic() + 1.5
+        while not prompts_seen and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(prompts_seen), 1)
+        self.assertIn("- Hlo", prompts_seen[0])
+        self.assertIn("- Bhojan hua", prompts_seen[0])
+
+    def test_late_followup_during_generation_triggers_re_draft(self) -> None:
+        from phoenix_v2.daemon.event_bus import Event, EventType
+
+        orch = self._make_orch()
+        orch.dry_run = True
+        orch.whatsapp.open_and_select_chat = MagicMock(return_value="Opened Avika")
+        orch.whatsapp.read_chat_context = MagicMock(return_value="")
+        orch.whatsapp.type_draft = MagicMock(return_value="Typed draft")
+        prompts_seen: list[str] = []
+
+        def fake_brain(_sys: str, user_p: str, **_kw: object) -> str:
+            prompts_seen.append(user_p)
+            if len(prompts_seen) == 1:
+                with orch._notif_batch_lock:
+                    orch._notif_batches[("whatsapp", "avika")] = {
+                        "bodies": ["Bhojan hua"],
+                        "latest_ev": Event(type=EventType.NOTIFICATION, payload={"sender": "Avika", "app": "whatsapp", "body": "Bhojan hua"}),
+                        "first_ts": 0.0,
+                        "timer": None,
+                    }
+            return "Haan ho gaya!"
+
+        orch._brain_call = fake_brain  # type: ignore[method-assign]
+        orch._handle_notification_locked(
+            Event(type=EventType.NOTIFICATION, payload={"sender": "Avika", "app": "whatsapp", "body": "Hlo"})
+        )
+        self.assertEqual(len(prompts_seen), 2)
+        self.assertIn("- Hlo", prompts_seen[1])
+        self.assertIn("- Bhojan hua", prompts_seen[1])
+
 
 if __name__ == "__main__":
     unittest.main()
